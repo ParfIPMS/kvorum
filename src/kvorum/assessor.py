@@ -240,15 +240,16 @@ class MLPUncertainityAssessor:
 
         Args:
             stresses: List of stress arrays from each model,
-                     each with shape (6,).
+                    each with shape (6,).
 
         Returns:
-            dict with 'stress_std' and 'stress_mean'.
+            dict with 'stress_std'.
         """
         stresses_array = np.array(stresses)  # shape: (n_models, 6)
         stress_std = np.std(stresses_array, axis=0, ddof=1)  # (6,)
 
         return {
-            'stress_std': np.mean(stress_std),
-            'stress_mean': np.mean(stresses_array, axis=0).tolist()
+            'stress_std': float(np.mean(stress_std)),
+            # Store scalar instead of list for ASE DB compatibility
+            'stress_mean_norm': float(np.linalg.norm(np.mean(stresses_array, axis=0))),
         }
