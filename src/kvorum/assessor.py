@@ -53,6 +53,7 @@ class MLPUncertainityAssessor:
                 - 'forces_std': float or None - mean std. deviation of forces per atom
                 - 'forces_max_std': float or None - maximum std. deviation of force
                 - 'stress_std': float or None - mean std. deviation of stress
+                - 'stress_max_std': float or None - maximum std. deviation of stress
                 - 'row_id': int - ID of the written database row
         """
         energies = []
@@ -77,6 +78,7 @@ class MLPUncertainityAssessor:
             'forces_std': None,
             'forces_max_std': None,
             'stress_std': None,
+            'stress_max_std': None,
         }
 
         data_for_db = {}
@@ -243,13 +245,12 @@ class MLPUncertainityAssessor:
                     each with shape (6,).
 
         Returns:
-            dict with 'stress_std'.
+            dict with 'stress_std' and 'stress_max_std'.
         """
         stresses_array = np.array(stresses)  # shape: (n_models, 6)
         stress_std = np.std(stresses_array, axis=0, ddof=1)  # (6,)
 
         return {
             'stress_std': float(np.mean(stress_std)),
-            # Store scalar instead of list for ASE DB compatibility
-            'stress_mean_norm': float(np.linalg.norm(np.mean(stresses_array, axis=0))),
+            'stress_max_std': float(np.max(stress_std)),
         }
