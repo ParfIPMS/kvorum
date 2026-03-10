@@ -1,0 +1,198 @@
+# =============================================================================
+# Active Learning Configuration Template
+# =============================================================================
+# Copy this file to your project directory and customize for your system.
+#
+# Usage:
+#   python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+#
+# For detailed documentation, see:
+#   /path/to/myhelper/myhelper/mlp/al/README.md
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Project Settings
+# -----------------------------------------------------------------------------
+project:
+  name: my_material              # Used for wandb logging, file naming
+                                 # Example: 'heb', 'mgo', 'fe_bcc'
+
+# Starting iteration (optional - can also use --iter CLI arg)
+# Set this when resuming from a specific iteration
+# start_iteration: 5
+
+# Maximum iterations before stopping (safety limit)
+max_iterations: 50
+
+# -----------------------------------------------------------------------------
+# Paths
+# -----------------------------------------------------------------------------
+paths:
+  # Base directory for all active learning outputs
+  # All subdirectories (dataset, nequip_train, etc.) will be created here
+  base_dir: /path/to/your/active_learning
+
+  # Relaxed starting structure (POSCAR, CIF, or any ASE-readable format)
+  # This should be your 0K DFT-relaxed structure
+  relaxed_structure: /path/to/POSCAR_relaxed
+
+  # Directory containing DFT pseudopotentials
+  pseudo_dir: /path/to/pseudopotentials
+
+  # Optional: Path to NequIP config template (default: base_dir/nequip_config.yaml)
+  # nequip_config: /path/to/nequip_config.yaml
+
+# -----------------------------------------------------------------------------
+# Convergence Thresholds
+# -----------------------------------------------------------------------------
+# Active learning stops when ALL uncertainties are below these thresholds.
+# Units: eV for energy, eV/Å for forces, eV/Å³ for stress
+convergence:
+  energy_std: 0.010    # Max ensemble std for total energy
+  forces_std: 0.040    # Max ensemble std for atomic forces
+  stress_std: 0.0015   # Max ensemble std for stress tensor
+
+# Recommendations by application:
+# - General MD:    energy=0.010, forces=0.050, stress=0.002
+# - Phonons:       energy=0.005, forces=0.020, stress=0.001
+# - Elastic props: energy=0.010, forces=0.040, stress=0.001
+
+# -----------------------------------------------------------------------------
+# Training Settings (NequIP)
+# -----------------------------------------------------------------------------
+training:
+  # Random seeds for ensemble members
+  # More seeds = better uncertainty estimation but slower training
+  # Recommended: 3-5 seeds
+  seeds: [20, 40, 60, 80, 100]
+
+  # Maximum training time per model (in seconds)
+  # Default: 172800 (48 hours)
+  timeout: 172800
+
+# -----------------------------------------------------------------------------
+# NPT Sampling Settings
+# -----------------------------------------------------------------------------
+sampling:
+  timestep_fs: 1.0              # MD timestep in femtoseconds
+  equilibration_steps: 500      # Steps to equilibrate at each condition
+  production_steps: 2000        # Steps to sample structures
+  sample_interval: 50           # Steps between samples
+
+  # Temperature (K) and Pressure (GPa) conditions to sample
+  # Cover the range you'll use the potential for
+  conditions:
+    # Ambient conditions
+    - [300, 0]
+
+    # High temperature at ambient pressure
+    - [600, 0]
+    - [1000, 0]
+    - [1500, 0]
+    - [2000, 0]
+
+    # High pressure at room temperature
+    - [300, 20]
+    - [300, 50]
+    - [300, 100]
+
+    # Combined high T and P (for extreme conditions)
+    - [1000, 50]
+    - [2000, 100]
+
+    # Optional: Negative pressure (tension)
+    # - [300, -5]
+    # - [300, -10]
+
+# -----------------------------------------------------------------------------
+# Strained Sampling (Optional - for elastic constants)
+# -----------------------------------------------------------------------------
+# Enable this for accurate elastic constant prediction
+sampling_strained:
+  enabled: false                 # Set to true to enable
+
+  # Temperatures to sample strained structures
+  temperatures: [300, 1200, 2400]
+
+  equilibration_steps: 300       # NPT equilibration per temperature
+  samples_per_strain: 5          # Samples per strain configuration
+  sample_interval: 20            # MD steps between samples
+
+  # Strain types are automatically generated:
+  # - Uniaxial (x, y, z) at ±0.5%, ±1%, ±2%
+  # - Shear (xy, xz, yz) at ±0.5%, ±1%, ±2%
+  # - Biaxial, hydrostatic
+  # - Random combined strains (for generalization)
+  # - Progressive tensile strains (for failure paths)
+
+# -----------------------------------------------------------------------------
+# Structure Selection
+# -----------------------------------------------------------------------------
+selection:
+  # Number of structures to select for DFT per iteration
+  # More = faster convergence but higher DFT cost
+  n_candidates: 20
+
+  # Filter out unphysical structures:
+  # - Volume deviation: reject if volume differs >50% from reference
+  max_volume_deviation: 0.5
+
+  # - Minimum distance: reject if any atoms closer than 1.5 Å
+  min_nearest_neighbor: 1.5
+
+# -----------------------------------------------------------------------------
+# DFT Settings (Quantum ESPRESSO)
+# -----------------------------------------------------------------------------
+dft:
+  code: qe                       # 'qe' or 'custom'
+  subdir: qe                     # Subdirectory for DFT outputs
+  output_pattern: "*.pwo"        # Glob pattern for output files
+
+  # QE-specific settings
+  ecutwfc: 90.0                  # Plane-wave cutoff (Ry)
+  kpts: [4, 4, 4]                # K-point grid
+
+  # Parallelization
+  np: 22                         # MPI processes
+  npool: 2                       # K-point pools
+  parallel_runs: 2               # Number of parallel QE scripts
+
+  # Calculation type: 'scf' (single-point) or 'relax'
+  calculation: scf
+
+  # System-specific parameters (SYSTEM namelist)
+  # Customize for your material!
+  system_params:
+    # For magnetic systems:
+    # nspin: 2
+    # starting_magnetization(1): 0.1
+
+    # For metallic systems (usually OK with defaults):
+    # occupations: smearing
+    # smearing: cold
+    # degauss: 0.01
+
+  # Timeouts
+  poll_interval: 60              # Check completion every N seconds
+  timeout: 86400                 # Max wait time (24 hours)
+
+# -----------------------------------------------------------------------------
+# Pseudopotentials
+# -----------------------------------------------------------------------------
+# Map element symbols to pseudopotential filenames
+# Files should be in paths.pseudo_dir
+pseudopotentials:
+  # Example for a high-entropy boride:
+  # Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # Zr: Zr.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # Mo: Mo.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # Nb: Nb.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # Ta: Ta.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # B: B.pbe-n-kjpaw_psl.1.0.0.UPF
+
+  # Example for simple oxide:
+  # Mg: Mg.pbe-spn-kjpaw_psl.1.0.0.UPF
+  # O: O.pbe-n-kjpaw_psl.1.0.0.UPF
+
+  # Add your elements here:
+  Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
