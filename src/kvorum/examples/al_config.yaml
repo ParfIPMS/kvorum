@@ -58,6 +58,24 @@ convergence:
 # - Elastic props: energy=0.010, forces=0.040, stress=0.001
 
 # -----------------------------------------------------------------------------
+# Uncertainty Metric Selection (Advanced)
+# -----------------------------------------------------------------------------
+# Which uncertainty metrics to use for grading and selection.
+# Options:
+#   - 'mean': Use mean std across components (forces_std, stress_std)
+#   - 'max':  Use max std across components (forces_max_std, stress_max_std)
+#
+# 'max' is recommended for elastic constants training:
+#   Using 'mean' can mask high uncertainty in specific directions (e.g., c-axis).
+#   If σ₃₃ has high uncertainty but other components don't, 'mean' averages it out
+#   and the structure may not be selected, leading to poor C33 predictions.
+#
+# Default: 'mean' (backward compatible)
+uncertainty_metrics:
+  forces: mean         # 'mean' or 'max'
+  stress: mean         # 'mean' or 'max' - use 'max' for elastic constants!
+
+# -----------------------------------------------------------------------------
 # Training Settings (NequIP)
 # -----------------------------------------------------------------------------
 training:

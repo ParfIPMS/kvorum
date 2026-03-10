@@ -283,12 +283,15 @@ class ActiveLearningRunner:
 
                 elif phase == 'SELECT':
                     selection_cfg = cfg.get('selection', {})
+                    uncertainty_metrics = cfg.get('uncertainty_metrics', {})
                     success = run_selection(
                         self.base_dir, iteration,
                         n_candidates=selection_cfg.get('n_candidates', 20),
                         relaxed_structure_path=paths.get('relaxed_structure'),
                         max_volume_deviation=selection_cfg.get('max_volume_deviation', 0.5),
                         min_nearest_neighbor=selection_cfg.get('min_nearest_neighbor', 1.5),
+                        forces_metric=uncertainty_metrics.get('forces', 'mean'),
+                        stress_metric=uncertainty_metrics.get('stress', 'mean'),
                     )
 
                 elif phase == 'REPORT':

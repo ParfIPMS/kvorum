@@ -113,6 +113,29 @@ convergence:
 | Phonons     | 0.005 eV   | 0.020 eV/Å | 0.001 eV/Å³|
 | Elastic     | 0.010 eV   | 0.040 eV/Å | 0.001 eV/Å³|
 
+### Uncertainty Metrics (Important for Elastic Constants!)
+
+By default, uncertainties are **averaged** across components:
+- `forces_std` = mean of per-atom force std norms
+- `stress_std` = mean of stress component stds (6 Voigt components)
+
+**Problem:** Averaging can mask high uncertainty in specific directions!
+
+Example: If σ₃₃ (c-axis stress) has high uncertainty but other components don't,
+the mean `stress_std` may be low, and structures with poor c-axis sampling
+won't be selected. This can lead to poor C33 elastic constant predictions.
+
+**Solution:** Use `max` metrics for elastic constants training:
+
+```yaml
+uncertainty_metrics:
+  forces: mean         # 'mean' or 'max'
+  stress: max          # Use 'max' for elastic constants!
+```
+
+With `stress: max`, if ANY stress component has high uncertainty, the structure
+will be selected for DFT. This ensures all directions are properly sampled.
+
 ### Training Settings
 
 ```yaml

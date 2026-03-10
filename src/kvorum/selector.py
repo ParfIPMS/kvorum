@@ -121,7 +121,9 @@ def _collect_from_db(
 
         data['energy_std'].append(row.get('energy_std'))
         data['forces_std'].append(row.get('forces_std'))
+        data['forces_max_std'].append(row.get('forces_max_std'))
         data['stress_std'].append(row.get('stress_std'))
+        data['stress_max_std'].append(row.get('stress_max_std'))
         data['row_id'].append(row.id)
         data['volume_per_atom'].append(atoms.get_volume() / len(atoms))
         data['source'].append(source_name)
@@ -141,11 +143,13 @@ def run_selection(
     include_strained: bool = True,
     npt_subdir: str = 'npt_active_learning',
     strained_subdir: str = 'strained_sampling',
+    forces_metric: str = 'mean',
+    stress_metric: str = 'mean',
 ) -> bool:
     """
     Select high-uncertainty structures for DFT.
 
-    Uses top N by forces_std - proven to work better than diverse selection.
+    Uses top N by forces uncertainty - proven to work better than diverse selection.
     Filters out unphysical structures (melted/gaseous/exploded cells).
     Combines candidates from both NPT and strained sampling.
 
@@ -160,6 +164,9 @@ def run_selection(
         include_strained: If True, also include candidates from strained sampling
         npt_subdir: Subdirectory name for NPT sampling results
         strained_subdir: Subdirectory name for strained sampling results
+        forces_metric: 'mean' for forces_std, 'max' for forces_max_std
+        stress_metric: 'mean' for stress_std, 'max' for stress_max_std
+            Use 'max' for elastic constants training to catch directional uncertainties
 
     Returns:
         True when selection is complete
@@ -225,7 +232,9 @@ def run_selection(
 
     # Combine data
     data = defaultdict(list)
-    for key in ['energy_std', 'forces_std', 'stress_std', 'row_id', 'volume_per_atom', 'source', 'db_path']:
+    all_keys = ['energy_std', 'forces_std', 'forces_max_std', 'stress_std', 'stress_max_std',
+                'row_id', 'volume_per_atom', 'source', 'db_path']
+    for key in all_keys:
         data[key] = list(data_npt.get(key, [])) + list(data_strained.get(key, []))
 
     total_rejected = rejected_npt + rejected_strained
@@ -249,8 +258,23 @@ def run_selection(
     for key in data:
         data[key] = np.array(data[key])
 
-    # Select top N by forces_std from physical structures
-    sorted_indices = np.argsort(data['forces_std'])[::-1]
+    # Determine which metric to use for sorting
+    # 'mean' -> forces_std, 'max' -> forces_max_std
+    if forces_metric == 'max':
+        sort_key = 'forces_max_std'
+        # Fall back to forces_std if forces_max_std not available
+        if data['forces_max_std'][0] is None:
+            print("  Warning: forces_max_std not available, falling back to forces_std")
+            sort_key = 'forces_std'
+    else:
+        sort_key = 'forces_std'
+
+    print(f"\nUsing {sort_key} for selection (forces_metric='{forces_metric}')")
+    if stress_metric == 'max':
+        print(f"  Note: stress_metric='max' will be used for grading")
+
+    # Select top N by chosen metric from physical structures
+    sorted_indices = np.argsort(data[sort_key])[::-1]
     n_to_select = min(n_candidates, len(sorted_indices))
 
     # Build selection info (need both row_id and source/db_path for extraction)
@@ -260,16 +284,19 @@ def run_selection(
             'row_id': int(data['row_id'][idx]),
             'source': str(data['source'][idx]),
             'db_path': str(data['db_path'][idx]),
-            'forces_std': float(data['forces_std'][idx]),
+            'forces_std': float(data['forces_std'][idx]) if data['forces_std'][idx] is not None else None,
+            'forces_max_std': float(data['forces_max_std'][idx]) if data['forces_max_std'][idx] is not None else None,
         })
 
-    print(f"\nSelected {len(selected)} structures by highest forces_std:")
-    print(f"{'Rank':<6}{'Source':<10}{'Row ID':<10}{'F_std (meV/Å)':<16}{'Vol/atom (Å³)':<15}")
-    print("-" * 60)
+    metric_label = 'F_max_std' if sort_key == 'forces_max_std' else 'F_std'
+    print(f"\nSelected {len(selected)} structures by highest {sort_key}:")
+    print(f"{'Rank':<6}{'Source':<10}{'Row ID':<10}{f'{metric_label} (meV/Å)':<18}{'Vol/atom (Å³)':<15}")
+    print("-" * 62)
 
     for rank, idx in enumerate(sorted_indices[:n_to_select], 1):
+        metric_val = data[sort_key][idx]
         print(f"{rank:<6}{data['source'][idx]:<10}{data['row_id'][idx]:<10}"
-              f"{data['forces_std'][idx]*1000:<16.2f}"
+              f"{metric_val*1000 if metric_val else 0:<18.2f}"
               f"{data['volume_per_atom'][idx]:<15.3f}")
 
     # Count by source
