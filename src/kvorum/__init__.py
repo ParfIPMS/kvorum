@@ -42,9 +42,16 @@ from .sampler import (
     generate_strain_matrices_for_sampling,
     apply_strain,
 )
-from .selector import run_selection, is_physical_structure, get_min_distance
+from .selector import (
+    run_selection,
+    is_physical_structure,
+    get_min_distance,
+    compute_c_axis_strain,
+    filter_near_duplicates,
+    diversity_select,
+)
 from .compiler import run_compilation, compile_model
-from .merger import run_merge, clean_atoms_for_mlip
+from .merger import run_merge, clean_atoms_for_mlip, structure_hash, assign_split
 from .reporter import run_report, plot_convergence_history
 from .checker import run_check, check_improvement
 from .trainer import run_training, generate_nequip_config
@@ -75,8 +82,13 @@ __all__ = [
     'apply_strain',
     'is_physical_structure',
     'get_min_distance',
+    'compute_c_axis_strain',
+    'filter_near_duplicates',
+    'diversity_select',
     'compile_model',
     'clean_atoms_for_mlip',
+    'structure_hash',
+    'assign_split',
     'plot_convergence_history',
     'check_improvement',
 ]

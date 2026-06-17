@@ -135,16 +135,25 @@ class ActiveLearningRunner:
             # Get paths config
             paths = self.config.get('paths', {})
 
+            # &SYSTEM extras: merge an explicit system_params block with the
+            # convenience top-level keys (nspin, degauss) the QE config exposes.
+            system_params = dict(dft_config.get('system_params', {}))
+            for key in ('nspin', 'degauss'):
+                if key in dft_config:
+                    system_params[key] = dft_config[key]
+
             return QuantumEspressoRunner(
                 pseudopotentials=self.config['pseudopotentials'],
                 pseudo_dir=paths.get('pseudo_dir', './pseudos'),
                 ecutwfc=dft_config.get('ecutwfc', 60.0),
                 kpts=tuple(dft_config.get('kpts', [4, 4, 4])),
+                koffset=tuple(dft_config.get('koffset', [0, 0, 0])),
                 calculation=dft_config.get('calculation', 'scf'),
                 np=dft_config.get('np', 4),
                 npool=dft_config.get('npool', 1),
                 parallel_runs=dft_config.get('parallel_runs', 1),
-                system_params=dft_config.get('system_params', {}),
+                system_params=system_params,
+                cpu_pin_lists=dft_config.get('cpu_pin_lists'),
             )
         elif code == 'custom':
             # Import custom runner from config
@@ -242,40 +251,53 @@ class ActiveLearningRunner:
                         template_config=template_config,
                         project_name=self.project_name,
                         timeout=training_cfg.get('timeout', 172800),
+                        warm_start=training_cfg.get('warm_start'),
                     )
 
                 elif phase == 'COMPILE':
                     success = run_compilation(self.base_dir, iteration, seeds)
 
                 elif phase == 'SAMPLE':
-                    relaxed_structure = paths.get('relaxed_structure')
-                    if relaxed_structure is None:
-                        logger.error("paths.relaxed_structure not set in config")
-                        return
+                    if not sampling_cfg.get('enabled', True):
+                        logger.info("NPT sampling disabled, skipping...")
+                        success = True
+                    else:
+                        structures = sampling_cfg.get('structures')
+                        relaxed_structure = paths.get('relaxed_structure')
+                        if not structures and relaxed_structure is None:
+                            logger.error(
+                                "Set sampling.structures or paths.relaxed_structure in config")
+                            return
 
-                    success = run_sampling(
-                        self.base_dir, iteration, seeds,
-                        relaxed_structure,
-                        conditions, convergence,
-                        timestep_fs=sampling_cfg.get('timestep_fs', 1.0),
-                        equilibration_steps=sampling_cfg.get('equilibration_steps', 500),
-                        production_steps=sampling_cfg.get('production_steps', 2000),
-                        sample_interval=sampling_cfg.get('sample_interval', 50),
-                    )
+                        success = run_sampling(
+                            self.base_dir, iteration, seeds,
+                            conditions, convergence,
+                            structures=structures,
+                            relaxed_structure_path=relaxed_structure,
+                            timestep_fs=sampling_cfg.get('timestep_fs', 1.0),
+                            equilibration_steps=sampling_cfg.get('equilibration_steps', 500),
+                            production_steps=sampling_cfg.get('production_steps', 2000),
+                            sample_interval=sampling_cfg.get('sample_interval', 50),
+                            adaptive_sampling=sampling_cfg.get('adaptive', False),
+                            parallel_workers=sampling_cfg.get('parallel_workers', 1),
+                            legacy_name=self.project_name,
+                        )
 
                 elif phase == 'SAMPLE_STRAINED':
                     strained_cfg = cfg.get('sampling_strained', {})
                     if strained_cfg.get('enabled', False):
-                        relaxed_structure = paths.get('relaxed_structure')
                         success = run_strained_sampling(
                             self.base_dir, iteration, seeds,
-                            relaxed_structure,
                             strained_cfg.get('temperatures', [300, 1200, 2400]),
                             convergence,
+                            structures=sampling_cfg.get('structures'),
+                            relaxed_structure_path=paths.get('relaxed_structure'),
                             timestep_fs=sampling_cfg.get('timestep_fs', 1.0),
                             equilibration_steps=strained_cfg.get('equilibration_steps', 300),
                             samples_per_strain=strained_cfg.get('samples_per_strain', 5),
                             sample_interval=strained_cfg.get('sample_interval', 20),
+                            parallel_workers=sampling_cfg.get('parallel_workers', 1),
+                            legacy_name=self.project_name,
                         )
                     else:
                         logger.info("Strained sampling disabled, skipping...")
@@ -284,14 +306,22 @@ class ActiveLearningRunner:
                 elif phase == 'SELECT':
                     selection_cfg = cfg.get('selection', {})
                     uncertainty_metrics = cfg.get('uncertainty_metrics', {})
+                    strained_cfg = cfg.get('sampling_strained', {})
                     success = run_selection(
                         self.base_dir, iteration,
                         n_candidates=selection_cfg.get('n_candidates', 20),
                         relaxed_structure_path=paths.get('relaxed_structure'),
                         max_volume_deviation=selection_cfg.get('max_volume_deviation', 0.5),
                         min_nearest_neighbor=selection_cfg.get('min_nearest_neighbor', 1.5),
+                        include_strained=strained_cfg.get('enabled', True),
                         forces_metric=uncertainty_metrics.get('forces', 'mean'),
                         stress_metric=uncertainty_metrics.get('stress', 'mean'),
+                        npt_forces_metric=uncertainty_metrics.get('npt_forces'),
+                        strained_forces_metric=uncertainty_metrics.get('strained_forces'),
+                        strain_stratified_config=selection_cfg.get('strain_stratified'),
+                        diversity_config=selection_cfg.get('diversity_filter'),
+                        source_quota=selection_cfg.get('source_quota'),
+                        strain_category_quota=selection_cfg.get('strain_category_quota'),
                     )
 
                 elif phase == 'REPORT':
@@ -308,7 +338,11 @@ class ActiveLearningRunner:
                         self.base_dir, iteration, dft_runner,
                         dft_subdir=dft_cfg.get('subdir', 'qe'),
                         poll_interval=dft_cfg.get('poll_interval', 60),
-                        timeout=dft_cfg.get('timeout', 86400),
+                        timeout=dft_cfg.get('timeout', 2 * 86400),
+                        min_success_rate=dft_cfg.get('min_success_rate', 0.5),
+                        global_kpts=tuple(dft_cfg['kpts']) if 'kpts' in dft_cfg else None,
+                        global_koffset=tuple(dft_cfg['koffset']) if 'koffset' in dft_cfg else None,
+                        global_ecutwfc=dft_cfg.get('ecutwfc'),
                     )
 
                 elif phase == 'MERGE':
@@ -317,6 +351,7 @@ class ActiveLearningRunner:
                         self.base_dir, iteration,
                         dft_subdir=dft_cfg.get('subdir', 'qe'),
                         dft_pattern=dft_cfg.get('output_pattern', '*.pwo'),
+                        split_fractions=training_cfg.get('split'),
                     )
 
                 elif phase == 'CHECK':

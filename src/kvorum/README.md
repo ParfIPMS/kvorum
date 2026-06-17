@@ -226,6 +226,79 @@ pseudopotentials:
   # Add all elements in your system
 ```
 
+## Advanced Features (production parity)
+
+These are all **opt-in** — omit the relevant config block and the pipeline behaves
+exactly as the basic single-structure, top-N-by-uncertainty workflow above. See
+the commented blocks in `examples/al_config.yaml` for the exact keys, and
+[`PORTING_CONTRACTS.md`](PORTING_CONTRACTS.md) for the cross-module data contracts.
+
+### Multi-structure sampling
+
+Provide `sampling.structures` (a list of `{name, path, supercell, kpts, koffset,
+ecutwfc, strained, enabled}` entries) to sample several phases/compositions in one
+loop. The full `(T, P)` grid runs for every enabled structure; all candidates merge
+into **one** unified dataset and **one** model (the model's species set is the union
+of all structures). Each candidate is tagged with its `source_name`, per-source
+`ref_volume_per_atom` (so physicality is judged per phase), and its own k-grid /
+cutoff. Omit the list to fall back to `paths.relaxed_structure`.
+
+### Parallel per-structure sampling
+
+`sampling.parallel_workers > 1` runs each structure in its own subprocess
+(`sample_single` / `sample_single_strained`), each writing a per-worker DB that is
+merged into the canonical `uncertainty.db`. Actual workers =
+`min(parallel_workers, n_enabled_structures)`. The MD entry points are guarded
+against ASE barostat failures at extreme `(T, P)`: non-finite state and
+pathological per-step slowdown abort the offending condition (keeping partial data)
+rather than hanging — tunable via `AL_STEPTIME_K` / `AL_STEPTIME_BOOTSTRAP`.
+The parallel path is NequIP-only; a custom `calculator_factory` / `assessor_class`
+applies to the sequential path (`parallel_workers: 1`).
+
+### Adaptive (T, P) weighting
+
+`sampling.adaptive: true` reweights production steps per condition using the
+previous iteration's uncertainty — high-uncertainty conditions get more steps,
+converged ones fewer (uniform for the first two iterations).
+
+### Persistent splits + warm-start
+
+`training.split` makes the merger assign each frame to `train`/`val`/`test`
+deterministically by structure hash and **keep it there for life**, writing
+`dataset/{iter}/{train,val,test}.xyz` (plus the combined `dataset.xyz` for tooling).
+This is the prerequisite for honest test-RMSE under `training.warm_start`, which
+initialises each seed at iteration *N* from its own iteration *N-1* checkpoint
+(fresh optimizer, LR scaled by `lr_scale`); a seed with a missing checkpoint
+cold-starts with a warning. Both blocks are off by default and fully backward
+compatible (omit `split` → legacy single-`dataset.xyz` mode).
+
+### Selection: per-source metrics, quotas, and diversity
+
+- **Per-source uncertainty metrics** — `uncertainty_metrics.npt_forces` /
+  `strained_forces` override the global `forces` metric inside each source pool.
+  CV variants (`max_cv`/`mean_cv`) rank by structure-relative uncertainty for
+  better balance across chemistries; older DBs without CV columns fall back to
+  absolute std automatically.
+- **Source quota** (`selection.source_quota`) — guarantees minimum NPT vs strained
+  representation.
+- **Strain-category quota** (`selection.strain_category_quota`) — reserves slots
+  for off-diagonal elastic regimes (shear/biaxial/hydrostatic), with an optional
+  per-source floor so no phase is starved.
+- **SOAP diversity filter** (`selection.diversity_filter`) — drops near-duplicates
+  of existing training data and re-ranks the rest by a blend of uncertainty and
+  structural diversity (farthest-point). Requires `dscribe`, imported lazily only
+  when enabled. Quota-protected frames bypass the duplicate filter so they are not
+  starved.
+
+### Per-structure k-grid grouping + CPU pinning (QE)
+
+The DFT runner groups candidates by `(ecutwfc, kpts, koffset)` and emits one QE
+batch per group, so a mixed multi-structure selection gets the correct k-sampling
+and cutoff per phase. `dft.cpu_pin_lists` (e.g. `["0-21", "22-43"]`) optionally
+pins each parallel run via Intel-MPI affinity; leave it unset for portability.
+Per-structure DFT params are carried automatically through `selected_ids.json` —
+they are not config keys.
+
 ## Weights & Biases Integration
 
 The trainer logs to [Weights & Biases](https://wandb.ai/) for experiment tracking.
@@ -275,7 +348,8 @@ base_dir/
 ├── al_state.json               # Current state (for resume)
 │
 ├── dataset/
-│   ├── 1/dataset.xyz           # Initial dataset
+│   ├── 1/dataset.xyz           # Initial dataset (combined)
+│   │   └── {train,val,test}.xyz  # Persistent splits (if training.split set)
 │   ├── 2/dataset.xyz           # After iteration 1
 │   └── .../
 │
@@ -417,7 +491,8 @@ conditions = [(300, 0), (1000, 0), (2000, 50)]
 
 for iteration in range(1, 20):
     # Assume models are trained externally
-    run_sampling(base_dir, iteration, seeds, structure, conditions, convergence)
+    run_sampling(base_dir, iteration, seeds, conditions, convergence,
+                 relaxed_structure_path=structure)
     run_selection(base_dir, iteration, n_candidates=20, relaxed_structure_path=structure)
     # Run your DFT here
     run_merge(base_dir, iteration)

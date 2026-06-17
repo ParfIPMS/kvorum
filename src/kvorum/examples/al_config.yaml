@@ -6,6 +6,11 @@
 # Usage:
 #   python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
 #
+# Every section below is optional unless noted: omit a block to fall back to the
+# simple, single-structure, top-N-by-uncertainty behaviour. The advanced blocks
+# (multi-structure sampling, parallel workers, persistent splits, warm-start,
+# selection quotas, SOAP diversity, per-structure k-grids) are all opt-in.
+#
 # For detailed documentation, see:
 #   /path/to/myhelper/myhelper/mlp/al/README.md
 # =============================================================================
@@ -14,203 +19,247 @@
 # Project Settings
 # -----------------------------------------------------------------------------
 project:
-  name: my_material              # Used for wandb logging, file naming
-                                 # Example: 'heb', 'mgo', 'fe_bcc'
+  name: my_material              # Used for wandb run naming and file naming
+                                 # (e.g. 'heb', 'mgo', 'fe_bcc')
 
-# Starting iteration (optional - can also use --iter CLI arg)
-# Set this when resuming from a specific iteration
-# start_iteration: 5
-
-# Maximum iterations before stopping (safety limit)
-max_iterations: 50
+# start_iteration: 5             # Optional; overridden by --iter CLI arg
+max_iterations: 50               # Safety limit on the outer loop
 
 # -----------------------------------------------------------------------------
 # Paths
 # -----------------------------------------------------------------------------
 paths:
-  # Base directory for all active learning outputs
-  # All subdirectories (dataset, nequip_train, etc.) will be created here
-  base_dir: /path/to/your/active_learning
-
-  # Relaxed starting structure (POSCAR, CIF, or any ASE-readable format)
-  # This should be your 0K DFT-relaxed structure
-  relaxed_structure: /path/to/POSCAR_relaxed
-
-  # Directory containing DFT pseudopotentials
+  base_dir: /path/to/your/active_learning   # all outputs created under here
   pseudo_dir: /path/to/pseudopotentials
 
-  # Optional: Path to NequIP config template (default: base_dir/nequip_config.yaml)
-  # nequip_config: /path/to/nequip_config.yaml
+  # Legacy single-structure starting point. Used only when sampling.structures
+  # (below) is absent. Prefer the structures list for new projects.
+  relaxed_structure: /path/to/POSCAR_relaxed
+
+  # nequip_config: /path/to/nequip_config.yaml   # default: base_dir/nequip_config.yaml
 
 # -----------------------------------------------------------------------------
-# Convergence Thresholds
+# Convergence Thresholds  (eV, eV/Å, eV/Å³)
 # -----------------------------------------------------------------------------
-# Active learning stops when ALL uncertainties are below these thresholds.
-# Units: eV for energy, eV/Å for forces, eV/Å³ for stress
+# Active learning stops when ALL ensemble uncertainties fall below these.
 convergence:
-  energy_std: 0.010    # Max ensemble std for total energy
-  forces_std: 0.040    # Max ensemble std for atomic forces
-  stress_std: 0.0015   # Max ensemble std for stress tensor
-
-# Recommendations by application:
-# - General MD:    energy=0.010, forces=0.050, stress=0.002
-# - Phonons:       energy=0.005, forces=0.020, stress=0.001
-# - Elastic props: energy=0.010, forces=0.040, stress=0.001
+  energy_std: 0.010
+  forces_std: 0.040
+  stress_std: 0.0015
+# By application:  General MD 0.010/0.050/0.002 | Phonons 0.005/0.020/0.001
+#                  Elastic 0.010/0.040/0.001
 
 # -----------------------------------------------------------------------------
-# Uncertainty Metric Selection (Advanced)
+# Uncertainty Metric Selection
 # -----------------------------------------------------------------------------
-# Which uncertainty metrics to use for grading and selection.
-# Options:
-#   - 'mean': Use mean std across components (forces_std, stress_std)
-#   - 'max':  Use max std across components (forces_max_std, stress_max_std)
-#
-# 'max' is recommended for elastic constants training:
-#   Using 'mean' can mask high uncertainty in specific directions (e.g., c-axis).
-#   If σ₃₃ has high uncertainty but other components don't, 'mean' averages it out
-#   and the structure may not be selected, leading to poor C33 predictions.
-#
-# Default: 'mean' (backward compatible)
+# How candidates are ranked. Options:
+#   'mean' / 'max'        : absolute std of forces/stress (max = most sensitive
+#                           component; recommended for elastic constants — a
+#                           'mean' can mask a single high-uncertainty direction
+#                           such as c-axis stress and starve C33 sampling).
+#   'mean_cv' / 'max_cv'  : structure-relative coefficient of variation
+#                           (std / structure's max |F|). Improves balance across
+#                           chemistries whose force magnitudes differ a lot —
+#                           low-magnitude phases aren't under-weighted.
+#                           (forces only; CV stress concentrates on the phase
+#                            with the smallest predicted stress, so keep stress
+#                            on 'mean'/'max'.)
 uncertainty_metrics:
-  forces: mean         # 'mean' or 'max'
-  stress: mean         # 'mean' or 'max' - use 'max' for elastic constants!
+  forces: max            # global default
+  stress: max
+
+  # Optional per-source overrides — applied inside each source-quota sub-pool.
+  # npt_forces: max_cv     # NPT (thermodynamic) ranking metric
+  # strained_forces: max   # strained ranking metric (defaults to `forces`)
 
 # -----------------------------------------------------------------------------
 # Training Settings (NequIP)
 # -----------------------------------------------------------------------------
 training:
-  # Random seeds for ensemble members
-  # More seeds = better uncertainty estimation but slower training
-  # Recommended: 3-5 seeds
-  seeds: [20, 40, 60, 80, 100]
+  seeds: [20, 40, 60, 80, 100]   # ensemble members (3-5 recommended)
+  timeout: 172800                # max wall-time per model (s); 172800 = 48 h
 
-  # Maximum training time per model (in seconds)
-  # Default: 172800 (48 hours)
-  timeout: 172800
+  # Persistent train/val/test splits. When present, the merger assigns every
+  # frame to a split deterministically (by structure hash) and keeps it there
+  # for life — required for honest test-RMSE under warm-start. Omit this block
+  # to stay in legacy single-file (dataset.xyz) mode.
+  split:
+    train: 0.85
+    val: 0.10
+    test: 0.05
+
+  # Warm-start: each seed at iter N initialises from its own iter-(N-1)
+  # checkpoint (fresh optimizer, LR scaled by lr_scale) instead of cold-starting.
+  # Requires the persistent splits above to be meaningful. A seed whose previous
+  # checkpoint is missing cold-starts automatically with a warning.
+  warm_start:
+    enabled: false
+    lr_scale: 0.3                # multiplier on the template optimizer LR
 
 # -----------------------------------------------------------------------------
-# NPT Sampling Settings
+# NPT (thermodynamic) Sampling
 # -----------------------------------------------------------------------------
 sampling:
-  timestep_fs: 1.0              # MD timestep in femtoseconds
-  equilibration_steps: 500      # Steps to equilibrate at each condition
-  production_steps: 2000        # Steps to sample structures
-  sample_interval: 50           # Steps between samples
+  enabled: true                  # master switch (symmetric with sampling_strained)
+  timestep_fs: 1.0
+  equilibration_steps: 500
+  production_steps: 2000
+  sample_interval: 50
 
-  # Temperature (K) and Pressure (GPa) conditions to sample
-  # Cover the range you'll use the potential for
-  conditions:
-    # Ambient conditions
+  # Reweight production steps per (T,P) by the previous iteration's uncertainty
+  # (high-uncertainty conditions get more steps). Uniform for iters 0-1.
+  adaptive: false
+
+  # Per-structure subprocess parallelism (each worker loads its own ensemble and
+  # shares the GPU). 1 = sequential. Actual workers = min(this, n_structures).
+  # NOTE: the parallel path is NequIP-only; custom calculator_factory/assessor_class
+  # apply to the sequential path (parallel_workers: 1).
+  parallel_workers: 1
+
+  # ---- Multi-structure sampling (optional) -------------------------------
+  # Run the full (T,P) grid below for every enabled structure; all candidates
+  # merge into one unified dataset / one model. Omit this list to fall back to
+  # paths.relaxed_structure (single-structure mode). Per-structure fields:
+  #   name      unique label, tags each candidate (source_name)
+  #   path      CIF/POSCAR/xyz of the primitive or reference cell
+  #   supercell [nx,ny,nz] repetitions applied before MD
+  #   kpts      Monkhorst-Pack grid (supercell frame) for the DFT step
+  #   koffset   [0,0,0] or [1,1,1] grid shift (per structure)
+  #   ecutwfc   plane-wave cutoff (Ry); falls back to dft.ecutwfc when omitted
+  #   strained  also include this structure in strained sampling
+  #   enabled   set false to skip without deleting the entry
+  # structures:
+  #   - name: MaterialA
+  #     path: /path/to/MaterialA.cif
+  #     supercell: [3, 3, 3]
+  #     kpts: [2, 2, 2]
+  #     koffset: [1, 1, 1]
+  #     ecutwfc: 90
+  #     strained: true
+  #     enabled: true
+  #   - name: MaterialB
+  #     path: /path/to/MaterialB.cif
+  #     supercell: [3, 3, 3]
+  #     kpts: [2, 2, 2]
+  #     koffset: [1, 1, 1]
+  #     ecutwfc: 110
+  #     strained: false
+  #     enabled: true
+
+  conditions:                    # (Temperature K, Pressure GPa)
     - [300, 0]
-
-    # High temperature at ambient pressure
     - [600, 0]
     - [1000, 0]
-    - [1500, 0]
     - [2000, 0]
-
-    # High pressure at room temperature
-    - [300, 20]
     - [300, 50]
     - [300, 100]
-
-    # Combined high T and P (for extreme conditions)
     - [1000, 50]
     - [2000, 100]
-
-    # Optional: Negative pressure (tension)
-    # - [300, -5]
-    # - [300, -10]
+    # - [300, -5]                 # negative pressure = tension
 
 # -----------------------------------------------------------------------------
-# Strained Sampling (Optional - for elastic constants)
+# Strained Sampling (optional — for elastic constants)
 # -----------------------------------------------------------------------------
-# Enable this for accurate elastic constant prediction
 sampling_strained:
-  enabled: false                 # Set to true to enable
-
-  # Temperatures to sample strained structures
+  enabled: false
   temperatures: [300, 1200, 2400]
-
-  equilibration_steps: 300       # NPT equilibration per temperature
-  samples_per_strain: 5          # Samples per strain configuration
-  sample_interval: 20            # MD steps between samples
-
-  # Strain types are automatically generated:
-  # - Uniaxial (x, y, z) at ±0.5%, ±1%, ±2%
-  # - Shear (xy, xz, yz) at ±0.5%, ±1%, ±2%
-  # - Biaxial, hydrostatic
-  # - Random combined strains (for generalization)
-  # - Progressive tensile strains (for failure paths)
+  equilibration_steps: 300
+  samples_per_strain: 5
+  sample_interval: 20
+  # Strain types are generated automatically: uniaxial (x,y,z), shear (xy,xz,yz),
+  # biaxial, hydrostatic, random combined, progressive tensile.
+  # strain_magnitudes: [-0.05, -0.025, -0.01, -0.005, 0.005, 0.01, 0.025, 0.05]
+  # include_random: true
+  # include_tensile: true
 
 # -----------------------------------------------------------------------------
 # Structure Selection
 # -----------------------------------------------------------------------------
 selection:
-  # Number of structures to select for DFT per iteration
-  # More = faster convergence but higher DFT cost
-  n_candidates: 20
+  n_candidates: 20               # structures sent to DFT per iteration
+  max_volume_deviation: 0.5      # reject if V/atom differs > this fraction from ref
+  min_nearest_neighbor: 1.5      # reject if any pair closer than this (Å)
 
-  # Filter out unphysical structures:
-  # - Volume deviation: reject if volume differs >50% from reference
-  max_volume_deviation: 0.5
+  # ---- Source quota (optional) -------------------------------------------
+  # Guarantee minimum representation from each sampling source so strained
+  # frames (often higher uncertainty) don't starve NPT frames, or vice versa.
+  # source_quota:
+  #   npt_min_fraction: 0.5
+  #   strained_min_fraction: 0.2     # remainder goes to the higher-uncertainty source
 
-  # - Minimum distance: reject if any atoms closer than 1.5 Å
-  min_nearest_neighbor: 1.5
+  # ---- Strain-category quota (optional) ----------------------------------
+  # Reserve fractions of n_candidates for off-diagonal elastic regimes so they
+  # aren't out-competed by large-strain (random/tensile) uncertainty winners.
+  # Unfilled slots roll back to the general uncertainty pool. min_per_compound
+  # reserves at least N frames per source within each bucket (0 = disable floor).
+  # strain_category_quota:
+  #   enabled: true
+  #   fractions:
+  #     shear: 0.10
+  #     biaxial: 0.05
+  #     hydrostatic: 0.02
+  #     # uniaxial: 0.10           # usually well covered by the uncertainty signal
+  #   min_per_compound: 1
+
+  # ---- Strain-stratified selection (optional, off by default) ------------
+  # Pick a fraction of candidates by binning on c-axis strain (targets a single
+  # property such as C33 when correlated ensemble error hides the blind spot).
+  # strain_stratified:
+  #   enabled: false
+  #   fraction: 0.4
+  #   c_axis_bins: [[-0.15, -0.05], [-0.05, -0.02], [0.02, 0.05], [0.05, 0.15]]
+
+  # ---- SOAP diversity filter (optional) ----------------------------------
+  # Drop candidates that are near-duplicates of existing training data and
+  # re-rank the rest by a blend of uncertainty and structural diversity.
+  # Requires `dscribe` (imported lazily only when enabled).
+  # diversity_filter:
+  #   enabled: true
+  #   alpha: 0.5                   # 0 = pure diversity, 1 = pure uncertainty
+  #   min_soap_distance: 0.0004    # reject below this SOAP distance to training set
+  #   soap_r_cut: 5.5              # match your MLIP cutoff
+  #   soap_n_max: 4
+  #   soap_l_max: 4
 
 # -----------------------------------------------------------------------------
 # DFT Settings (Quantum ESPRESSO)
 # -----------------------------------------------------------------------------
 dft:
-  code: qe                       # 'qe' or 'custom'
-  subdir: qe                     # Subdirectory for DFT outputs
-  output_pattern: "*.pwo"        # Glob pattern for output files
+  code: qe                       # 'qe' or 'custom' (see README: Custom DFT Code)
+  subdir: qe
+  output_pattern: "*.pwo"
 
-  # QE-specific settings
-  ecutwfc: 90.0                  # Plane-wave cutoff (Ry)
-  kpts: [4, 4, 4]                # K-point grid
+  # Global fallbacks. Per-structure kpts/koffset/ecutwfc from sampling.structures
+  # are attached to each candidate and take precedence; QE inputs are grouped by
+  # (ecutwfc, kpts, koffset) so mixed-grid batches are handled correctly.
+  ecutwfc: 90.0
+  kpts: [4, 4, 4]
+  koffset: [0, 0, 0]
 
-  # Parallelization
-  np: 22                         # MPI processes
-  npool: 2                       # K-point pools
-  parallel_runs: 2               # Number of parallel QE scripts
+  np: 22                         # MPI processes per run
+  npool: 2                       # k-point pools
+  parallel_runs: 2               # parallel QE job scripts
+  calculation: scf               # 'scf' (single-point) or 'relax'
 
-  # Calculation type: 'scf' (single-point) or 'relax'
-  calculation: scf
+  # Extra &SYSTEM namelist entries. nspin/degauss may also be given here as
+  # shorthand top-level keys (merged into system_params automatically).
+  # nspin: 1
+  # degauss: 0.01
+  system_params: {}
 
-  # System-specific parameters (SYSTEM namelist)
-  # Customize for your material!
-  system_params:
-    # For magnetic systems:
-    # nspin: 2
-    # starting_magnetization(1): 0.1
+  # Optional CPU pinning for the generated run scripts. One entry per parallel
+  # run (indexed run_id % len); injects Intel-MPI I_MPI_PIN_PROCESSOR_LIST.
+  # Leave unset for portability.
+  # cpu_pin_lists: ["0-21", "22-43"]
 
-    # For metallic systems (usually OK with defaults):
-    # occupations: smearing
-    # smearing: cold
-    # degauss: 0.01
-
-  # Timeouts
-  poll_interval: 60              # Check completion every N seconds
-  timeout: 86400                 # Max wait time (24 hours)
+  poll_interval: 60              # completion check cadence (s)
+  timeout: 172800               # max wait (s); 172800 = 48 h
+  min_success_rate: 0.5          # proceed once this fraction of jobs succeed
 
 # -----------------------------------------------------------------------------
-# Pseudopotentials
+# Pseudopotentials  (element -> filename in paths.pseudo_dir)
 # -----------------------------------------------------------------------------
-# Map element symbols to pseudopotential filenames
-# Files should be in paths.pseudo_dir
 pseudopotentials:
-  # Example for a high-entropy boride:
   # Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # Zr: Zr.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # Mo: Mo.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # Nb: Nb.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # Ta: Ta.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # B: B.pbe-n-kjpaw_psl.1.0.0.UPF
-
-  # Example for simple oxide:
-  # Mg: Mg.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # O: O.pbe-n-kjpaw_psl.1.0.0.UPF
-
-  # Add your elements here:
+  # B:  B.pbe-n-kjpaw_psl.1.0.0.UPF
   Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
