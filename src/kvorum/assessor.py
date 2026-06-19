@@ -50,10 +50,15 @@ class MLPUncertainityAssessor:
         Returns:
             dict: Dictionary with results:
                 - 'energy_std': float or None - standard deviation of energy
+                - 'energy_mean': float or None - mean energy across ensemble
                 - 'forces_std': float or None - mean std. deviation of forces per atom
                 - 'forces_max_std': float or None - maximum std. deviation of force
+                - 'forces_max_cv': float or None - max forces std / max forces magnitude (structure-relative)
+                - 'forces_mean_cv': float or None - mean forces std / max forces magnitude
                 - 'stress_std': float or None - mean std. deviation of stress
                 - 'stress_max_std': float or None - maximum std. deviation of stress
+                - 'stress_max_cv': float or None - max stress std / max stress magnitude (structure-relative)
+                - 'stress_mean_cv': float or None - mean stress std / max stress magnitude
                 - 'row_id': int - ID of the written database row
         """
         energies = []
@@ -75,10 +80,15 @@ class MLPUncertainityAssessor:
         # Calculate uncertainties
         result = {
             'energy_std': None,
+            'energy_mean': None,
             'forces_std': None,
             'forces_max_std': None,
+            'forces_max_cv': None,
+            'forces_mean_cv': None,
             'stress_std': None,
             'stress_max_std': None,
+            'stress_max_cv': None,
+            'stress_mean_cv': None,
         }
 
         data_for_db = {}
@@ -223,17 +233,36 @@ class MLPUncertainityAssessor:
                         each with shape (n_atoms, 3).
 
         Returns:
-            dict with 'forces_std' and 'forces_max_std'.
+            dict with 'forces_std', 'forces_max_std', 'forces_max_cv',
+            'forces_mean_cv'.
+
+        forces_max_cv is the structure-relative coefficient of variation:
+        max ensemble disagreement (per-atom std-norm) divided by the
+        structure's max predicted force magnitude. Higher = more relative
+        uncertainty given the predicted scale. Use as a ranking metric
+        when the absolute std under-weights low-magnitude (near-equilibrium)
+        configurations whose disagreement is small in absolute terms but
+        large relative to the predicted forces.
         """
         # Std. deviation for each force component of each atom
         forces_array = np.array(forces_list)  # shape: (n_models, n_atoms, 3)
+        forces_mean_per_atom = np.mean(forces_array, axis=0)        # (n_atoms, 3)
         forces_std_per_atom = np.std(forces_array, axis=0, ddof=1)  # (n_atoms, 3)
         # Norm of std. deviation across components for each atom
         forces_std_norm = np.linalg.norm(forces_std_per_atom, axis=1)  # (n_atoms,)
+        # Norm of mean force per atom — structure scale comes from this
+        forces_mean_norm = np.linalg.norm(forces_mean_per_atom, axis=1)  # (n_atoms,)
+
+        # Structure-relative CV: divide each per-atom disagreement by the
+        # structure's max predicted force magnitude. Tiny safety floor
+        # (1e-6 eV/Å) only to guard against literal div-zero.
+        forces_scale = max(float(forces_mean_norm.max()), 1e-6)
 
         return {
-            'forces_std': np.mean(forces_std_norm),
-            'forces_max_std': np.max(forces_std_norm)
+            'forces_std': float(np.mean(forces_std_norm)),
+            'forces_max_std': float(np.max(forces_std_norm)),
+            'forces_max_cv': float(np.max(forces_std_norm) / forces_scale),
+            'forces_mean_cv': float(np.mean(forces_std_norm) / forces_scale),
         }
 
     def _compute_stress_uncertainty(self, stresses):
@@ -245,12 +274,21 @@ class MLPUncertainityAssessor:
                     each with shape (6,).
 
         Returns:
-            dict with 'stress_std' and 'stress_max_std'.
+            dict with 'stress_std', 'stress_max_std', 'stress_max_cv',
+            'stress_mean_cv'.
+
+        stress_max_cv is the structure-relative coefficient of variation:
+        max ensemble disagreement across the 6 voigt components divided
+        by the structure's max predicted stress magnitude.
         """
         stresses_array = np.array(stresses)  # shape: (n_models, 6)
-        stress_std = np.std(stresses_array, axis=0, ddof=1)  # (6,)
+        stress_mean = np.mean(stresses_array, axis=0)         # (6,)
+        stress_std = np.std(stresses_array, axis=0, ddof=1)   # (6,)
+        stress_scale = max(float(np.abs(stress_mean).max()), 1e-6)
 
         return {
             'stress_std': float(np.mean(stress_std)),
             'stress_max_std': float(np.max(stress_std)),
+            'stress_max_cv': float(np.max(stress_std) / stress_scale),
+            'stress_mean_cv': float(np.mean(stress_std) / stress_scale),
         }

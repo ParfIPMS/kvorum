@@ -1,0 +1,235 @@
+# =============================================================================
+# NequIP Training Configuration Template
+# =============================================================================
+# This is a template for NequIP model training as part of active learning.
+# Copy to your active_learning base_dir as 'nequip_config.yaml'.
+#
+# The active learning runner will automatically update:
+# - data.split_dataset.file_path (dataset path)
+# - training_module.model.seed (random seed for each ensemble member)
+# - trainer.logger.name (wandb run name)
+#
+# You MUST customize:
+# - model_type_names (your element types)
+# - Any system-specific hyperparameters
+#
+# For NequIP documentation: https://github.com/mir-group/nequip
+# =============================================================================
+
+# -----------------------------------------------------------------------------
+# Run Configuration
+# -----------------------------------------------------------------------------
+run:
+- train
+- test
+
+# -----------------------------------------------------------------------------
+# Model Architecture
+# -----------------------------------------------------------------------------
+# Cutoff radius for neighbor interactions (Angstroms)
+# Larger = more accurate but slower. Typical: 4.0-6.0 Å
+cutoff_radius: 5.5
+
+# Number of message passing layers
+# More layers = larger receptive field. Typical: 3-5
+num_layers: 3
+
+# Maximum angular momentum for spherical harmonics
+# Higher = better angular resolution. Typical: 1-2
+l_max: 2
+
+# Number of features per layer
+# More = more expressive. Typical: 16-64
+num_features: 32
+
+# -----------------------------------------------------------------------------
+# Chemical Species
+# -----------------------------------------------------------------------------
+# IMPORTANT: Update this list for your system!
+# Order matters - should be consistent with your training data
+model_type_names:
+- Fe        # Change to your elements
+# - O       # Add more elements as needed
+# - C
+
+chemical_species: ${model_type_names}
+
+# Metric to monitor for checkpointing and early stopping
+monitored_metric: val0_epoch/weighted_sum
+
+# -----------------------------------------------------------------------------
+# Data Configuration
+# -----------------------------------------------------------------------------
+data:
+  _target_: nequip.data.datamodule.ASEDataModule
+
+  # Random seed for train/val/test split (fixed across ensemble)
+  # The active learning runner keeps this constant
+  seed: 42
+
+  split_dataset:
+    # This path will be auto-updated by the active learning runner
+    file_path: /path/to/dataset.xyz
+
+    # Train/validation/test split ratios
+    train: 0.85
+    val: 0.10
+    test: 0.05
+
+  transforms:
+  - _target_: nequip.data.transforms.ChemicalSpeciesToAtomTypeMapper
+    model_type_names: ${model_type_names}
+  - _target_: nequip.data.transforms.NeighborListTransform
+    r_max: ${cutoff_radius}
+
+  # DataLoader settings
+  train_dataloader:
+    _target_: torch.utils.data.DataLoader
+    batch_size: 1          # Increase if GPU memory allows
+    num_workers: 4         # Parallel data loading
+    shuffle: true
+
+  val_dataloader:
+    _target_: torch.utils.data.DataLoader
+    batch_size: 2
+    num_workers: ${data.train_dataloader.num_workers}
+
+  test_dataloader: ${data.val_dataloader}
+
+  # Statistics manager for computing energy shifts/scales
+  stats_manager:
+    _target_: nequip.data.CommonDataStatisticsManager
+    dataloader_kwargs:
+      batch_size: 5
+    type_names: ${model_type_names}
+
+# -----------------------------------------------------------------------------
+# Trainer Configuration (PyTorch Lightning)
+# -----------------------------------------------------------------------------
+trainer:
+  _target_: lightning.Trainer
+  accelerator: gpu
+  enable_checkpointing: true
+
+  # Training limits
+  max_epochs: 2000              # Max epochs
+  max_time: "02:00:00:00"       # Max time (D:HH:MM:SS) - 2 days
+
+  log_every_n_steps: 10
+
+  # Weights & Biases logging
+  # To disable, set logger: false
+  logger:
+    _target_: lightning.pytorch.loggers.wandb.WandbLogger
+    project: mlip-active-learning   # Your W&B project name
+    name: null                       # Auto-set by active learning runner
+    save_dir: ${hydra:runtime.output_dir}
+
+  callbacks:
+  # Early stopping - stop if no improvement
+  - _target_: lightning.pytorch.callbacks.EarlyStopping
+    monitor: ${monitored_metric}
+    min_delta: 1.0e-4
+    patience: 50               # Epochs without improvement before stopping
+
+  # Model checkpointing - save best model
+  - _target_: lightning.pytorch.callbacks.ModelCheckpoint
+    monitor: ${monitored_metric}
+    dirpath: ${hydra:runtime.output_dir}
+    filename: best
+    save_last: true
+
+  # Learning rate monitoring
+  - _target_: lightning.pytorch.callbacks.LearningRateMonitor
+    logging_interval: epoch
+
+# -----------------------------------------------------------------------------
+# Training Module
+# -----------------------------------------------------------------------------
+training_module:
+  _target_: nequip.train.EMALightningModule
+  ema_decay: 0.99              # Exponential moving average decay
+
+  # Loss function - weighted sum of energy, forces, stress
+  loss:
+    _target_: nequip.train.EnergyForceStressLoss
+    per_atom_energy: true      # Normalize energy by number of atoms
+
+    # Loss weights - tune for your application
+    # Higher weight = prioritize that property
+    coeffs:
+      total_energy: 1.0        # Energy weight
+      forces: 100.0            # Forces weight (usually higher)
+      stress: 10.0             # Stress weight
+
+  # Validation metrics
+  val_metrics:
+    _target_: nequip.train.EnergyForceStressMetrics
+    coeffs:
+      total_energy_mae: 1.0
+      forces_mae: 1.0
+      per_atom_energy_mae: 1.0
+      stress_mae: 1.0
+
+  train_metrics: ${training_module.val_metrics}
+  test_metrics: ${training_module.val_metrics}
+
+  # Optimizer
+  optimizer:
+    _target_: torch.optim.AdamW
+    lr: 0.003                  # Initial learning rate
+    weight_decay: 1.0e-5       # L2 regularization
+
+  # Learning rate scheduler - reduce on plateau
+  lr_scheduler:
+    scheduler:
+      _target_: torch.optim.lr_scheduler.ReduceLROnPlateau
+      factor: 0.5              # Reduce LR by this factor
+      patience: 10             # Epochs without improvement before reducing
+      threshold: 0.01
+      min_lr: 1.0e-6           # Minimum learning rate
+
+    monitor: ${monitored_metric}
+    interval: epoch
+    frequency: 1
+
+  # Model configuration
+  model:
+    _target_: nequip.model.NequIPGNNModel
+
+    # Seed for weight initialization
+    # This will be auto-updated by active learning runner for each ensemble member
+    seed: 42
+
+    model_dtype: float32
+    type_names: ${model_type_names}
+    r_max: ${cutoff_radius}
+
+    # Radial basis
+    num_bessels: 8
+    bessel_trainable: false
+    polynomial_cutoff_p: 6
+
+    # Architecture
+    num_layers: ${num_layers}
+    l_max: ${l_max}
+    parity: false              # Set true for systems with inversion symmetry
+    num_features: ${num_features}
+
+    # Radial MLP
+    radial_mlp_depth: 2
+    radial_mlp_width: 64
+
+    # Energy scaling (computed from data statistics)
+    avg_num_neighbors: ${training_data_stats:num_neighbors_mean}
+    per_type_energy_scales: ${training_data_stats:per_type_forces_rms}
+    per_type_energy_shifts: ${training_data_stats:per_atom_energy_mean}
+    per_type_energy_scales_trainable: false
+    per_type_energy_shifts_trainable: false
+
+    # Optional: ZBL pair potential for short-range repulsion
+    # Useful for high-pressure simulations
+    pair_potential:
+      _target_: nequip.nn.pair_potential.ZBL
+      units: metal
+      chemical_species: ${chemical_species}
