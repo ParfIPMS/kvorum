@@ -13,6 +13,29 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+# Canonical strain-category order (for the strained-coverage plot). The first four
+# are interpretable elastic strains (each constrains specific Cij); random/tensile are
+# large/combined strains far from equilibrium.
+_STRAIN_CATS = ['uniaxial', 'shear', 'biaxial', 'hydrostatic', 'random', 'tensile']
+_ELASTIC_CATS = {'uniaxial', 'shear', 'biaxial', 'hydrostatic'}
+
+
+def _parse_strain_category(strain_type):
+    """('biaxial_xy_+0.005') -> ('biaxial', 0.005). Magnitude is None for random/tensile
+    tags (e.g. 'random_03') that carry an index rather than a signed strain."""
+    if not strain_type:
+        return None, None
+    parts = str(strain_type).split('_')
+    cat = parts[0]
+    last = parts[-1]
+    mag = None
+    if last and (last[0] in '+-' or '.' in last):
+        try:
+            mag = float(last)
+        except ValueError:
+            mag = None
+    return cat, mag
+
 
 def generate_plots(
     data: Dict,
@@ -429,6 +452,116 @@ def _plot_tp_grid(
     }
 
 
+def _plot_strain_grid(
+    base_dir: Path,
+    iteration: int,
+    report_dir: Path,
+    npt_subdir: str = 'npt_active_learning',
+    strained_subdir: str = 'strained_sampling',
+    db_filename: str = 'uncertainty.db',
+) -> Dict:
+    """Strained analog of ``_plot_tp_grid``: strain-category x temperature heatmap of the
+    iteration's selected strained configs, split per source_name. Strained sampling has no
+    pressure (NVT at applied strain), so the physically meaningful axes are the strain
+    *category* (which Cij it constrains) and *magnitude*. Returns coverage metrics — in
+    particular ``strained_elastic_frac``, the fraction of selected strained configs that
+    are interpretable elastic strains (uniaxial/shear/biaxial/hydrostatic) vs random/tensile
+    large strains. Never raises — a diagnostic plot must not fail the pipeline.
+    """
+    from collections import Counter
+
+    from ase.db import connect
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+
+    base_dir = Path(base_dir)
+    sel_file = base_dir / npt_subdir / str(iteration) / 'selected_ids.json'
+    strained_db = base_dir / strained_subdir / str(iteration) / db_filename
+    cache: Dict[str, object] = {}
+
+    def gdb(p):
+        p = str(p)
+        if p not in cache:
+            cache[p] = connect(p)
+        return cache[p]
+
+    # records: (T, source_name, category, magnitude)
+    recs = []
+    scope = 'selected for DFT'
+    selection = None
+    if sel_file.exists():
+        try:
+            selection = json.load(open(sel_file))
+        except Exception:
+            selection = None
+    if selection and isinstance(selection[0], dict):
+        for x in selection:
+            if x.get('source') != 'strained':
+                continue
+            try:
+                kv = gdb(x['db_path']).get(id=x['row_id']).key_value_pairs
+            except Exception:
+                continue
+            cat, mag = _parse_strain_category(kv.get('strain_type'))
+            recs.append((kv.get('temperature'), kv.get('source_name'), cat, mag))
+    elif strained_db.exists():
+        scope = 'all sampled'
+        for row in gdb(strained_db).select():
+            kv = row.key_value_pairs
+            cat, mag = _parse_strain_category(kv.get('strain_type'))
+            recs.append((kv.get('temperature'), kv.get('source_name'), cat, mag))
+    if not recs:
+        return {}
+
+    cats = [c for c in _STRAIN_CATS if any(r[2] == c for r in recs)]
+    Ts = sorted({r[0] for r in recs if r[0] is not None})
+    if cats and Ts:
+        iC = {c: i for i, c in enumerate(cats)}
+        iT = {t: j for j, t in enumerate(Ts)}
+
+        def mat(comp=None):
+            M = np.zeros((len(cats), len(Ts)), int)
+            for T, name, cat, _mag in recs:
+                if cat in iC and T in iT and (comp is None or name == comp):
+                    M[iC[cat], iT[T]] += 1
+            return M
+
+        comps = sorted({r[1] for r in recs if r[1]})
+        panels = [(c, mat(c)) for c in comps] + [('all (strained)', mat())]
+        fig, axs = plt.subplots(1, len(panels), figsize=(4.8 * len(panels), 4.6),
+                                squeeze=False, constrained_layout=True)
+        for ax, (name, M) in zip(axs[0], panels):
+            im = ax.imshow(M, origin='lower', aspect='auto', cmap='magma')
+            ax.set_xticks(range(len(Ts))); ax.set_xticklabels(Ts)
+            ax.set_yticks(range(len(cats))); ax.set_yticklabels(cats)
+            ax.set_xlabel('T (K)'); ax.set_ylabel('strain category'); ax.set_title(name)
+            mx = M.max() or 1
+            for i in range(M.shape[0]):
+                for j in range(M.shape[1]):
+                    if M[i, j]:
+                        ax.text(j, i, M[i, j], ha='center', va='center',
+                                color='w' if M[i, j] < 0.6 * mx else 'k', fontsize=9)
+            fig.colorbar(im, ax=ax, shrink=0.8)
+        fig.suptitle(f'Iter {iteration}: strained coverage (category x T) — {scope}',
+                     fontsize=11)
+        fig.savefig(report_dir / 'strain_grid.png', dpi=140)
+        plt.close(fig)
+
+    n = len(recs)
+    by_cat = Counter(r[2] for r in recs if r[2])
+    elastic = sum(v for c, v in by_cat.items() if c in _ELASTIC_CATS)
+    mags = [r[3] for r in recs if r[3] is not None]
+    return {
+        'strained_n': n,
+        'strained_scope': scope,
+        'strained_by_category': dict(by_cat),
+        'strained_elastic_frac': float(elastic / n) if n else 0.0,
+        'strained_mag_min': float(min(mags)) if mags else None,
+        'strained_mag_max': float(max(mags)) if mags else None,
+    }
+
+
 def generate_text_report(
     data: Dict,
     report_dir: Path,
@@ -585,6 +718,23 @@ def run_report(
               f"median={tp_stats['temperature_median']:.0f} K  "
               f"max={tp_stats['temperature_max']:.0f} K  "
               f"| {100 * tp_stats['frac_at_T_max']:.0f}% at the hottest condition")
+
+    # Strained analog: strain-category x T coverage + elastic-coverage health metric.
+    try:
+        strain_stats = _plot_strain_grid(
+            base_dir, iteration, report_dir,
+            npt_subdir=npt_subdir, strained_subdir=strained_subdir,
+            db_filename=db_filename,
+        )
+    except Exception as exc:
+        print(f"  strain grid plot skipped: {exc}")
+        strain_stats = {}
+    if strain_stats:
+        metrics.update(strain_stats)
+        print(f"\nSTRAINED COVERAGE ({strain_stats.get('strained_scope', '')}): "
+              f"n={strain_stats['strained_n']}  "
+              f"elastic(uni/shear/biax/hydro)={100 * strain_stats['strained_elastic_frac']:.0f}%")
+        print(f"  by category: {strain_stats['strained_by_category']}")
 
     print(f"\nReports saved to: {report_dir}")
 
