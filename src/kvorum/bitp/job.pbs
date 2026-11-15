@@ -1,0 +1,17 @@
+#!/bin/bash
+# One QE SCF frame for myhelper.mlp.al.distributed_dft (submitted by bitp_cron.sh from the frame dir;
+# the select line is overridden there by qsub -l with the largest free core block).
+#PBS -q long
+#PBS -l select=1:ncpus=32:mpiprocs=32
+#PBS -l walltime=08:00:00
+#PBS -j oe
+cd "$PBS_O_WORKDIR"
+touch .started
+source /opt/intel/oneapi/mkl/2024.0/env/vars.sh > /dev/null 2>&1
+export OMP_NUM_THREADS=1
+ulimit -s unlimited
+f=$(basename "$PWD")
+mpirun -np "${NCPUS:-32}" --bind-to core "$HOME/opt/qe-7.3.1-gcc-mkl/bin/pw.x" -nk 2 -i pw.in > "$f.pwo.part" 2>&1
+mv "$f.pwo.part" "$f.pwo"
+if grep -q "JOB DONE" "$f.pwo"; then touch done; else touch failed; fi
+rm -rf tmp

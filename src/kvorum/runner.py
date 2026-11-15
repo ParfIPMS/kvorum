@@ -296,6 +296,9 @@ class ActiveLearningRunner:
                             equilibration_steps=strained_cfg.get('equilibration_steps', 300),
                             samples_per_strain=strained_cfg.get('samples_per_strain', 5),
                             sample_interval=strained_cfg.get('sample_interval', 20),
+                            strain_magnitudes=strained_cfg.get('strain_magnitudes'),
+                            include_random_strains=strained_cfg.get('include_random', True),
+                            include_tensile_strains=strained_cfg.get('include_tensile', True),
                             parallel_workers=sampling_cfg.get('parallel_workers', 1),
                             legacy_name=self.project_name,
                         )
@@ -322,6 +325,8 @@ class ActiveLearningRunner:
                         diversity_config=selection_cfg.get('diversity_filter'),
                         source_quota=selection_cfg.get('source_quota'),
                         strain_category_quota=selection_cfg.get('strain_category_quota'),
+                        random_fraction=selection_cfg.get('random_fraction', 0.0),
+                        random_seed=selection_cfg.get('random_seed'),
                     )
 
                 elif phase == 'REPORT':

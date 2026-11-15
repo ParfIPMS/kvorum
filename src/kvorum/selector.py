@@ -492,6 +492,8 @@ def run_selection(
     diversity_config: Optional[Dict] = None,
     source_quota: Optional[Dict] = None,
     strain_category_quota: Optional[Dict] = None,
+    random_fraction: float = 0.0,
+    random_seed: Optional[int] = None,
 ) -> bool:
     """
     Select high-uncertainty structures for DFT.
@@ -1339,6 +1341,23 @@ def run_selection(
         elif len(candidate_indices_list) < n_candidates:
             print(f"  Warning: only {len(candidate_indices_list)} candidates remain "
                   f"after near-duplicate filtering (requested {n_candidates})")
+
+    # Random picks on top of the uncertainty/diversity selection.
+    # They are drawn uniformly from the physical pool (all sources) that was not
+    # selected, and serve two purposes: (i) a guard against blind spots shared by
+    # all committee members (a committee trained on biased data agrees with itself
+    # where it is wrong), (ii) an unbiased error estimate for calibration / stopping.
+    # The batch therefore holds n_candidates + round(n_candidates * random_fraction).
+    if random_fraction and random_fraction > 0:
+        n_rand = int(round(n_candidates * random_fraction))
+        selected_indices = set(selected_indices)
+        pool = [i for i in range(len(data['row_id'])) if i not in selected_indices]
+        rng = np.random.default_rng(random_seed if random_seed is not None else 1000 + int(iteration))
+        picks = rng.choice(pool, size=min(n_rand, len(pool)), replace=False) if pool else []
+        for idx in picks:
+            selected_indices.add(int(idx))
+            selection_reasons[int(idx)] = 'random'
+        print(f"  Random picks: {len(picks)} (random_fraction={random_fraction}) from a pool of {len(pool)}")
 
     # Build selection info
     selected = []
