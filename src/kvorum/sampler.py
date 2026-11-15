@@ -395,6 +395,9 @@ def _run_parallel_strained_sampling(
     parallel_workers: int,
     strained_subdir: str = 'strained_sampling',
     poll_interval: int = 10,
+    strain_magnitudes: Optional[List[float]] = None,
+    include_random_strains: bool = True,
+    include_tensile_strains: bool = True,
 ) -> Path:
     """
     Strained-sampling twin of ``_run_parallel_sampling``. Launches one subprocess
@@ -440,6 +443,9 @@ def _run_parallel_strained_sampling(
             'equilibration_steps': equilibration_steps,
             'samples_per_strain': samples_per_strain,
             'sample_interval': sample_interval,
+            'strain_magnitudes': strain_magnitudes,
+            'include_random': include_random_strains,
+            'include_tensile': include_tensile_strains,
         }
         job_path = jobs_dir / f"job_{entry['name']}.json"
         job_path.write_text(json.dumps(job, indent=2))
@@ -1323,6 +1329,9 @@ def run_strained_sampling(
             sample_interval=sample_interval,
             parallel_workers=parallel_workers,
             strained_subdir=strained_subdir,
+            strain_magnitudes=strain_magnitudes,
+            include_random_strains=include_random_strains,
+            include_tensile_strains=include_tensile_strains,
         )
         # Per-worker DBs are already graded individually. The canonical merged
         # DB is now in place; just (re-)threshold is_uncertain for consistency

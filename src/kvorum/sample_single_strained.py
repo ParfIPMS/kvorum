@@ -109,7 +109,11 @@ def sample_one_structure_strained(job: Dict) -> int:
           f"ref V/atom={ref_volume_per_atom:.3f} Å³", flush=True)
 
     # Strain grid (shared across structures, generated locally)
-    strain_matrices, strain_descriptions = generate_strain_matrices_for_sampling()
+    strain_matrices, strain_descriptions = generate_strain_matrices_for_sampling(
+        strain_magnitudes=job.get('strain_magnitudes'),
+        include_random=job.get('include_random', True),
+        include_tensile=job.get('include_tensile', True),
+    )
     print(f"[{struct_name}] Generated {len(strain_matrices)} strain configurations, "
           f"temperatures: {temperatures} K, total: "
           f"{len(strain_matrices) * len(temperatures)} configs", flush=True)

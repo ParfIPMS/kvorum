@@ -60,10 +60,16 @@ def _log(plan_dir: Path, msg: str) -> None:
 
 
 def _done(pwo: Path) -> bool:
+    """Finished AND usable: JOB DONE at the end, SCF converged, forces + stress printed."""
     try:
         with open(pwo, "rb") as f:
             f.seek(max(0, pwo.stat().st_size - 4096))
-            return DONE_MARK.encode() in f.read()
+            if DONE_MARK.encode() not in f.read():
+                return False
+            f.seek(0)
+            txt = f.read()
+        return (b"convergence NOT achieved" not in txt and b"!    total energy" in txt
+                and b"Forces acting on atoms" in txt and b"total   stress" in txt)
     except OSError:
         return False
 
@@ -293,7 +299,15 @@ def sync(plan_path: Path) -> None:
             if _done(src) and not _done(dst):
                 shutil.copy2(src, dst)
                 got.append(f)
-        left = [f for f in remote if not _done(dft_dir / f / f"{f}.pwo")]
+            elif not _done(dst) and not (dft_dir / f / "failed").exists() and (
+                    (pull / f / "failed").exists() or ((pull / f / "done").exists() and src.exists())):
+                # cluster run ended without a usable result (crash / unconverged SCF)
+                if src.exists():
+                    shutil.copy2(src, dft_dir / f / f"{f}.pwo.cluster_failed")
+                (dft_dir / f / "failed").write_text("cluster run without a usable result\n")
+                _log(dft_dir, f"sync: {f} FAILED on the cluster")
+        left = [f for f in remote
+                if not _done(dft_dir / f / f"{f}.pwo") and not (dft_dir / f / "failed").exists()]
         if got:
             _log(dft_dir, f"sync: received {len(got)} ({', '.join(got)}); {len(left)} cluster frames outstanding")
         if fails and fails % 3 == 0:

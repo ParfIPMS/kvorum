@@ -365,8 +365,13 @@ def _run_merge_persistent(
 
     new_train, new_val, new_test = [], [], []
     n_dup = 0
+    n_bad = 0  # frames missing energy/forces/stress (e.g. unconverged SCF)
     for atoms in new_atoms_list:
         clean = cleaner(atoms)
+        res = clean.calc.results if clean.calc is not None else {}
+        if any(res.get(k) is None for k in ('energy', 'forces', 'stress')):
+            n_bad += 1
+            continue
         h = structure_hash(clean)
         if h in seen_hashes:
             n_dup += 1
@@ -382,6 +387,8 @@ def _run_merge_persistent(
 
     if n_dup:
         print(f"  Skipped {n_dup} duplicate frame(s) (already present in dataset)")
+    if n_bad:
+        print(f"  Skipped {n_bad} frame(s) without energy/forces/stress")
     print(f"New frames assigned: train={len(new_train)}, "
           f"val={len(new_val)}, test={len(new_test)}")
 
