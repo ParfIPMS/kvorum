@@ -11,7 +11,7 @@ source /opt/intel/oneapi/mkl/2024.0/env/vars.sh > /dev/null 2>&1
 export OMP_NUM_THREADS=1
 ulimit -s unlimited
 f=$(basename "$PWD")
-mpirun -np "${NCPUS:-32}" --bind-to core "$HOME/opt/qe-7.3.1-gcc-mkl/bin/pw.x" -nk 2 -i pw.in > "$f.pwo.part" 2>&1
+mpirun -np "${NCPUS:-32}" --bind-to core "$HOME/opt/qe-7.3.1-gcc-mkl/bin/pw.x" -nk ${NK:-4} -i pw.in > "$f.pwo.part" 2>&1
 mv "$f.pwo.part" "$f.pwo"
 if grep -q "JOB DONE" "$f.pwo"; then touch done; else touch failed; fi
 rm -rf tmp
