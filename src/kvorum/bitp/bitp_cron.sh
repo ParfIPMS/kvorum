@@ -13,7 +13,7 @@ INBOX=$HOME/al_inbox
 WORK=$HOME/sic_dft/b4c_al
 JOB=$HOME/al_bitp/job.pbs
 MAXQ=${MAXQ:-8}          # max queued+running jobs of this pipeline at any time
-NCPU_CHOICES="32 16 8"   # per job; the largest block that is free on some node right now (else 16)
+NCPU_CHOICES="16 8"     # 32-rank jobs fail: OpenMPI sees 16 physical cores on the 32-ncpu nodes ("not enough slots")
 mkdir -p "$WORK" "$INBOX/cancel"
 exec 9> "$HOME/al_bitp/.lock"; flock -n 9 || exit 0
 
