@@ -327,6 +327,7 @@ class ActiveLearningRunner:
                         strain_category_quota=selection_cfg.get('strain_category_quota'),
                         random_fraction=selection_cfg.get('random_fraction', 0.0),
                         random_seed=selection_cfg.get('random_seed'),
+                        source_name_max=selection_cfg.get('source_name_max'),
                     )
 
                 elif phase == 'REPORT':

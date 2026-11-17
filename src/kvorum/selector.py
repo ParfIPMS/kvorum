@@ -494,6 +494,7 @@ def run_selection(
     strain_category_quota: Optional[Dict] = None,
     random_fraction: float = 0.0,
     random_seed: Optional[int] = None,
+    source_name_max: Optional[Dict[str, int]] = None,
 ) -> bool:
     """
     Select high-uncertainty structures for DFT.
@@ -1342,6 +1343,41 @@ def run_selection(
             print(f"  Warning: only {len(candidate_indices_list)} candidates remain "
                   f"after near-duplicate filtering (requested {n_candidates})")
 
+    # Per-structure caps (source_name -> max frames per iteration), e.g. to keep expensive
+    # large-cell frames to a handful. Excess picks of a capped source are dropped (lowest
+    # uncertainty first) and the freed slots are refilled, by uncertainty, from sources
+    # that are still under their cap. Applies to random picks as well.
+    names = data.get('source_name')
+    caps = dict(source_name_max or {})
+    if caps and names is not None:
+        def _unc(i):
+            for k in ('forces_max_std', 'forces_std'):
+                v = data.get(k, [None] * (i + 1))[i]
+                if v is not None:
+                    return float(v)
+            return 0.0
+        selected_indices = set(selected_indices)
+        n_target = len(selected_indices)
+        dropped = 0
+        for name, mx in caps.items():
+            mine = sorted([i for i in selected_indices if names[i] == name], key=_unc, reverse=True)
+            for i in mine[int(mx):]:
+                selected_indices.discard(i); selection_reasons.pop(i, None); dropped += 1
+        if dropped:
+            count = {}
+            for i in selected_indices:
+                count[names[i]] = count.get(names[i], 0) + 1
+            pool = sorted((i for i in range(len(data['row_id'])) if i not in selected_indices), key=_unc, reverse=True)
+            for i in pool:
+                if len(selected_indices) >= n_target:
+                    break
+                n = names[i]
+                if n in caps and count.get(n, 0) >= int(caps[n]):
+                    continue
+                selected_indices.add(i); selection_reasons[i] = 'cap_refill'
+                count[n] = count.get(n, 0) + 1
+        print(f"  Source caps {caps}: dropped {dropped}, refilled to {len(selected_indices)}")
+
     # Random picks on top of the uncertainty/diversity selection.
     # They are drawn uniformly from the physical pool (all sources) that was not
     # selected, and serve two purposes: (i) a guard against blind spots shared by
@@ -1352,6 +1388,11 @@ def run_selection(
         n_rand = int(round(n_candidates * random_fraction))
         selected_indices = set(selected_indices)
         pool = [i for i in range(len(data['row_id'])) if i not in selected_indices]
+        if caps and names is not None:
+            used = {}
+            for i in selected_indices:
+                used[names[i]] = used.get(names[i], 0) + 1
+            pool = [i for i in pool if not (names[i] in caps and used.get(names[i], 0) >= int(caps[names[i]]))]
         rng = np.random.default_rng(random_seed if random_seed is not None else 1000 + int(iteration))
         picks = rng.choice(pool, size=min(n_rand, len(pool)), replace=False) if pool else []
         for idx in picks:
