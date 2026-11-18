@@ -49,6 +49,7 @@ class ActiveLearningRunner:
     def __init__(self, config_path: str):
         self.config_path = Path(config_path)
         self.config = self._load_config()
+        self._config_mtime = self.config_path.stat().st_mtime
 
         # Get base directory from config or use config file's parent
         if 'project' in self.config and 'base_dir' in self.config['project']:
@@ -105,6 +106,63 @@ class ActiveLearningRunner:
         logger.info(f"State saved to {self.state_file}")
         logger.info("Run again to resume from this point.")
         sys.exit(0)
+
+    # ------------------------------------------------------------------ control
+    # Operational control is kept OUT of al_config.yaml (the record of the experiment):
+    #   <base_dir>/al_control.yaml, re-read after every phase:
+    #       stop_after: "8:REPORT"        # or a list; a bare phase ("REPORT") = the next one reached
+    #       reload_config: true           # pick up edits to al_config.yaml at the next phase boundary
+    #   <base_dir>/STOP                   # touch it: stop after the current phase (file is removed)
+    # A stopped run resumes from the next phase with the same launch command.
+    def _read_control(self) -> dict:
+        p = self.base_dir / 'al_control.yaml'
+        if not p.exists():
+            return {}
+        try:
+            return yaml.safe_load(p.read_text()) or {}
+        except Exception as e:
+            logger.warning(f"Ignoring unreadable {p}: {e}")
+            return {}
+
+    def _should_stop(self, ctl: dict, iteration: int, phase: str) -> Optional[str]:
+        stop_file = self.base_dir / 'STOP'
+        if stop_file.exists():
+            try:
+                stop_file.unlink()
+            except OSError:
+                pass
+            return f"STOP file after {iteration}:{phase}"
+        targets = ctl.get('stop_after') or []
+        if isinstance(targets, (str, int)):
+            targets = [targets]
+        for t in targets:
+            t = str(t).strip().upper()
+            if t == f"{iteration}:{phase}" or t == phase:
+                return f"stop_after {t!r} in al_control.yaml"
+        return None
+
+    def _maybe_reload_config(self, ctl: dict) -> bool:
+        if not ctl.get('reload_config'):
+            return False
+        try:
+            mtime = self.config_path.stat().st_mtime
+            if mtime == self._config_mtime:
+                return False
+            new = self._load_config()
+        except Exception as e:
+            logger.warning(f"Config reload failed, keeping the current config: {e}")
+            return False
+        changed = sorted(k for k in set(new) | set(self.config) if new.get(k) != self.config.get(k))
+        self.config, self._config_mtime = new, mtime
+        logger.info(f"Reloaded {self.config_path}; changed sections: {changed or 'none'}")
+        return True
+
+    def _resume_point(self):
+        """(iteration, phase) right after the last completed phase in the state file."""
+        last = self.state['phase_completed'][-1]
+        it, ph = last.split(':')
+        it, idx = int(it), PHASES.index(ph)
+        return (it, PHASES[idx + 1]) if idx + 1 < len(PHASES) else (it + 1, PHASES[0])
 
     def _check_shutdown(self):
         """Check if shutdown was requested."""
@@ -181,6 +239,12 @@ class ActiveLearningRunner:
         if start_iteration is not None:
             iteration = start_iteration
             logger.info(f"Starting from iteration {iteration} (CLI arg)")
+        elif self.state.get('phase_completed'):
+            # Resume where the state file says we are (takes precedence over
+            # config start_iteration, which only applies to a fresh project).
+            iteration, start_phase = self._resume_point()
+            start_iteration = iteration
+            logger.info(f"Resuming at iteration {iteration}, phase {start_phase} (from state)")
         elif self.config.get('start_iteration'):
             iteration = self.config['start_iteration']
             logger.info(f"Starting from iteration {iteration} (from config)")
@@ -328,6 +392,7 @@ class ActiveLearningRunner:
                         random_fraction=selection_cfg.get('random_fraction', 0.0),
                         random_seed=selection_cfg.get('random_seed'),
                         source_name_max=selection_cfg.get('source_name_max'),
+                        balance_config=selection_cfg.get('balance'),
                     )
 
                 elif phase == 'REPORT':
@@ -379,6 +444,24 @@ class ActiveLearningRunner:
 
                 self.state['phase_completed'].append(f"{iteration}:{phase}")
                 self._save_state()
+
+                # Runtime control: stop at a phase boundary / pick up config edits.
+                ctl = self._read_control()
+                why = self._should_stop(ctl, iteration, phase)
+                if why:
+                    logger.info(f"Stopping after {iteration}:{phase} ({why}). "
+                                f"Relaunch with the same command to resume.")
+                    self._save_state()
+                    return
+                if self._maybe_reload_config(ctl):
+                    cfg = self.config
+                    paths = cfg.get('paths', {})
+                    training_cfg = cfg.get('training', {})
+                    seeds = training_cfg.get('seeds', [20, 40, 60, 80, 100])
+                    convergence = cfg['convergence']
+                    sampling_cfg = cfg.get('sampling', {})
+                    conditions = [tuple(c) for c in sampling_cfg.get('conditions', [(300, 0)])]
+                    max_iterations = cfg.get('max_iterations', 100)
 
             # Next iteration
             iteration += 1

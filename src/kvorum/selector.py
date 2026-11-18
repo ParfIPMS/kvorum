@@ -28,7 +28,7 @@ are read from the per-row metadata the sampler tagged onto each DB row.
 
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple, Union
 
@@ -240,6 +240,10 @@ def _collect_from_db(
         # the strain-category quota to ensure off-diagonal elastic frames don't
         # get starved by large-strain (random, tensile_*) uncertainty winners.
         data['strain_type'].append(row.get('strain_type'))
+        # Sampling conditions (NPT rows: temperature + pressure; strained rows: temperature).
+        # Used by balanced selection to stratify by temperature band.
+        data['temperature'].append(row.get('temperature'))
+        data['pressure'].append(row.get('pressure'))
 
         # Compute c-axis strain if a reference is provided
         if ref_c is not None:
@@ -495,6 +499,7 @@ def run_selection(
     random_fraction: float = 0.0,
     random_seed: Optional[int] = None,
     source_name_max: Optional[Dict[str, int]] = None,
+    balance_config: Optional[Dict] = None,
 ) -> bool:
     """
     Select high-uncertainty structures for DFT.
@@ -704,7 +709,9 @@ def run_selection(
                 # multi-structure AL columns (per-row source + k-grid + ecutwfc tags)
                 'source_name', 'kpts_str', 'koffset_str', 'ecutwfc',
                 # strain-category provenance (None for NPT and untagged strained rows)
-                'strain_type']
+                'strain_type',
+                # sampling conditions (balanced selection)
+                'temperature', 'pressure']
     for key in all_keys:
         data[key] = list(data_npt.get(key, [])) + list(data_strained.get(key, []))
 
@@ -781,6 +788,30 @@ def run_selection(
     sources = data['source']
     npt_mask = np.array([s == 'npt' for s in sources])
     strained_mask = np.array([s == 'strained' for s in sources])
+
+    # --- Balanced (stratified) selection ---
+    # Replaces the source / strain-category quotas and the global uncertainty ranking:
+    # the batch is apportioned over strata (e.g. structure x channel x temperature band)
+    # so that the DATASET (all previous selections + this batch) moves toward a target
+    # composition, and frames are ranked by uncertainty only WITHIN their stratum.
+    # A global ranking always favours the hottest / most distorted frames (largest
+    # absolute committee spread), which starves the near-equilibrium regime.
+    use_balance = bool(balance_config) and balance_config.get('enabled', False)
+    if use_balance:
+        def _row_key(i):
+            return npt_sort_key if data['source'][i] == 'npt' else strained_sort_key
+        hist = _balance_history(base_dir, npt_subdir, iteration, balance_config)
+        picks = _balanced_select(data, n_initial, balance_config, hist,
+                                 dict(source_name_max or {}), _row_key)
+        for i in picks:
+            selected_indices.add(int(i))
+            selection_reasons[int(i)] = 'balanced'
+        source_quota = None
+        strain_category_quota = None
+        use_strain_stratified = False
+        if len(selected_indices) < n_initial:
+            print(f"  Balanced selection filled {len(selected_indices)}/{n_initial} "
+                  f"(strata exhausted or converged); the rest falls back to global uncertainty")
 
     # --- Source quota: guarantee minimum per source ---
     use_quota = source_quota is not None
@@ -1006,7 +1037,7 @@ def run_selection(
                 selected_indices.add(idx)
                 selection_reasons[idx] = "uncertainty"
 
-    elif not use_strain_stratified:
+    elif not use_strain_stratified and not use_balance:
         # Pure uncertainty-based selection (original behavior, no quota/stratified)
         sorted_indices = np.argsort(data[sort_key])[::-1]
         n_to_select = min(n_initial, len(sorted_indices))
@@ -1423,6 +1454,9 @@ def run_selection(
             'forces_max_std': float(data['forces_max_std'][idx]) if data['forces_max_std'][idx] is not None else None,
             'c_strain': float(c_strain_val) if c_strain_val is not None else None,
             'selection_reason': selection_reasons[idx],
+            # sampling conditions (for balanced-selection history and reporting)
+            'temperature': _opt_float(data['temperature'][idx]) if 'temperature' in data else None,
+            'pressure': _opt_float(data['pressure'][idx]) if 'pressure' in data else None,
             # k-grid info for the DFT runner's grouping. Stored as string in DB.
             'kpts_str': (str(kpts_str_arr[idx]) if kpts_str_arr is not None
                          and len(kpts_str_arr) > idx
@@ -1527,3 +1561,155 @@ def run_selection(
     print(f"Data saved to: {data_file}")
 
     return True
+
+
+# =============================================================================
+# Balanced (stratified) selection
+# =============================================================================
+#
+# Config (selection.balance):
+#   enabled: true
+#   dims: [source_name, source, temperature]   # stratum = tuple of these per-row values
+#   temperature_edges: [800, 1300, 1700]       # K; bands  T<800 | 800-1300 | 1300-1700 | >=1700
+#   weights:                                   # optional per-dimension multipliers (default 1)
+#     source: {npt: 1.0, strained: 1.0}
+#     source_name: {b12_120: 0.5}
+#   min_uncertainty: 0.04                      # eV/A; a stratum whose max forces_max_std is below
+#                                              # this is treated as converged and gets no frames
+#
+# Target composition: stratum share = product of its dimension weights, normalised over the
+# strata present in this iteration's pool. History = all frames selected in earlier iterations
+# (selected_ids.json), so the allocation fills the strata that are furthest below target.
+# Per-structure caps (selection.source_name_max) are honoured.
+
+def _opt_float(x):
+    try:
+        return None if x is None else float(x)
+    except (TypeError, ValueError):
+        return None
+
+
+def _temperature_band(T, edges):
+    if T is None:
+        return 'T?'
+    T = float(T)
+    lo = None
+    for e in edges:
+        if T < e:
+            return f"T<{e:g}" if lo is None else f"T{lo:g}-{e:g}"
+        lo = e
+    return f"T>={lo:g}" if lo is not None else "T"
+
+
+def _balance_dims(cfg):
+    return list(cfg.get('dims', ['source_name', 'source', 'temperature']))
+
+
+def _stratum_of(rec, cfg):
+    edges = cfg.get('temperature_edges', [800, 1300, 1700])
+    key = []
+    for d in _balance_dims(cfg):
+        v = rec.get(d)
+        if d == 'temperature':
+            v = _temperature_band(v, edges)
+        elif d == 'pressure':
+            v = 'P?' if v is None else f"{float(v):g}GPa"
+        key.append(str(v))
+    return tuple(key)
+
+
+def _stratum_weight(stratum, cfg):
+    w = 1.0
+    weights = cfg.get('weights') or {}
+    for d, v in zip(_balance_dims(cfg), stratum):
+        w *= float((weights.get(d) or {}).get(v, 1.0))
+    return w
+
+
+def _balance_history(base_dir, npt_subdir, iteration, cfg):
+    """Stratum counts of everything selected in iterations 1..iteration-1."""
+    counts = Counter()
+    dbs = {}
+    for it in range(1, int(iteration)):
+        f = Path(base_dir) / npt_subdir / str(it) / 'selected_ids.json'
+        if not f.exists():
+            continue
+        with open(f) as fh:
+            sel = json.load(fh)
+        for e in sel:
+            if not isinstance(e, dict):
+                continue
+            rec = {'source': e.get('source'), 'source_name': e.get('source_name'),
+                   'temperature': e.get('temperature'), 'pressure': e.get('pressure')}
+            if rec['temperature'] is None and e.get('db_path') and e.get('row_id') is not None:
+                try:   # older selections did not store the conditions: read them back
+                    db = dbs.setdefault(e['db_path'], connect(e['db_path']))
+                    kv = db.get(id=int(e['row_id'])).key_value_pairs
+                    rec['temperature'] = kv.get('temperature')
+                    rec['pressure'] = kv.get('pressure')
+                except Exception:
+                    pass
+            counts[_stratum_of(rec, cfg)] += 1
+    return counts
+
+
+def _balanced_select(data, n, cfg, hist, caps, key_for_row):
+    """Sequential apportionment: each slot goes to the stratum furthest below its target
+    share of (history + slots handed out so far); within a stratum, highest uncertainty first."""
+    N = len(data['row_id'])
+    strata = [_stratum_of({'source': data['source'][i], 'source_name': data['source_name'][i],
+                           'temperature': data['temperature'][i], 'pressure': data['pressure'][i]}, cfg)
+              for i in range(N)]
+
+    def _num(v):
+        try:
+            return float(v) if v is not None else -np.inf
+        except (TypeError, ValueError):
+            return -np.inf
+
+    rank = np.array([_num(data[key_for_row(i)][i]) for i in range(N)])
+    absu = np.array([_num(data['forces_max_std'][i]) for i in range(N)])
+    pool = defaultdict(list)
+    for i, st in enumerate(strata):
+        pool[st].append(i)
+    for st in pool:
+        pool[st].sort(key=lambda i: -rank[i])
+
+    thr = cfg.get('min_uncertainty')
+    converged = {st for st in pool if thr is not None and absu[pool[st]].max() < float(thr)}
+    active = [st for st in pool if st not in converged]
+    w = {st: _stratum_weight(st, cfg) for st in active}
+    W = sum(w.values()) or 1.0
+    H = sum(hist.get(st, 0) for st in active)
+    names = data['source_name']
+    name_of = {st: names[pool[st][0]] for st in active}
+    given, used, ptr, chosen = Counter(), Counter(), Counter(), []
+    for k in range(int(n)):
+        best, best_score = None, -np.inf
+        for st in active:
+            if ptr[st] >= len(pool[st]) or w[st] <= 0:
+                continue
+            nm = name_of[st]
+            if nm in caps and used[nm] >= int(caps[nm]):
+                continue
+            score = w[st] / W * (H + k + 1) - (hist.get(st, 0) + given[st])
+            if score > best_score:
+                best, best_score = st, score
+        if best is None:
+            break
+        i = pool[best][ptr[best]]
+        ptr[best] += 1
+        given[best] += 1
+        used[name_of[best]] += 1
+        chosen.append(i)
+
+    dims = _balance_dims(cfg)
+    print(f"\n--- Balanced selection over {dims} ---")
+    print(f"  {'stratum':42s} {'hist':>5s} {'pool':>5s} {'target':>7s} {'picked':>6s} {'max F_std':>9s}")
+    for st in sorted(pool, key=lambda t: tuple(map(str, t))):
+        tgt = f"{100 * w[st] / W:5.1f}%" if st in w else "  conv" if st in converged else "    -"
+        print(f"  {' | '.join(st):42s} {hist.get(st, 0):5d} {len(pool[st]):5d} {tgt:>7s} "
+              f"{given[st]:6d} {1000 * absu[pool[st]].max():7.0f}meV")
+    if converged:
+        print(f"  converged strata (max forces_max_std < {thr}): {len(converged)}")
+    return chosen

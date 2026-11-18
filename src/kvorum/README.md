@@ -290,6 +290,58 @@ compatible (omit `split` → legacy single-`dataset.xyz` mode).
   when enabled. Quota-protected frames bypass the duplicate filter so they are not
   starved.
 
+### Balanced (stratified) selection
+
+Ranking all candidates by committee spread always favours the hottest / most distorted
+frames (largest absolute spread), so the dataset drifts to the edge of the sampled range
+and the near-equilibrium regime starves. `selection.balance` replaces the source /
+strain-category quotas and the global ranking with a stratified apportionment:
+
+```yaml
+selection:
+  n_candidates: 160
+  balance:
+    enabled: true
+    dims: [source_name, source, temperature]   # stratum = (structure, npt|strained, T band)
+    temperature_edges: [800, 1300, 1700]       # K -> T<800 | 800-1300 | 1300-1700 | >=1700
+    weights:                                   # optional per-dimension multipliers (default 1)
+      source: {npt: 1.0, strained: 0.5}
+    min_uncertainty: 0.04                      # eV/A: stratum with max forces_max_std below
+                                               # this is "converged" and gets no frames
+  source_name_max: {b12_120: 10}               # per-structure caps still apply
+  random_fraction: 0.15                        # random picks still added on top
+```
+
+* Target composition: each stratum's share = product of its dimension weights, normalised
+  over the strata present in this iteration's pool.
+* History: every frame selected in earlier iterations (`selected_ids.json`, conditions read
+  back from the sampling DBs for older selections) counts toward its stratum, so each batch
+  fills the strata that are furthest below target — the DATASET is balanced, not the batch.
+* Within a stratum frames are ranked by the configured uncertainty metric.
+* The SELECT log prints a table: stratum, history, pool size, target share, picked, max spread.
+* `selected_ids.json` entries now carry `temperature` / `pressure`.
+
+Replay a new selection on an old pool without re-sampling: copy `npt_active_learning/<it>/`
+and `strained_sampling/<it>/uncertainty.db` plus earlier `selected_ids.json` files to a scratch
+base_dir and call `run_selection(..., balance_config=...)` there.
+
+### Runtime control (stop at a phase, pick up config edits)
+
+`al_config.yaml` stays the record of the experiment; operational control lives next to it and
+is re-read after every phase:
+
+* `<base_dir>/al_control.yaml`
+  ```yaml
+  stop_after: "8:REPORT"     # or a list; a bare phase ("REPORT") stops at the next one reached
+  reload_config: true        # re-read al_config.yaml at the next phase boundary if it changed
+  ```
+* `<base_dir>/STOP` — `touch STOP` stops after the current phase (the file is removed).
+
+A stopped (or killed) run resumes from the phase after the last completed one: relaunch
+with the same command (no `--iter/--phase`). The state file now takes precedence over the
+config's `start_iteration`, which only applies to a fresh project. A config reload that
+fails to parse is ignored with a warning (the running config is kept).
+
 ### Per-structure k-grid grouping + CPU pinning (QE)
 
 The DFT runner groups candidates by `(ecutwfc, kpts, koffset)` and emits one QE
