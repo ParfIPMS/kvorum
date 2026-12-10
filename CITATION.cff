@@ -3,6 +3,8 @@ message: "If you use this software, please cite it as below."
 title: "kvorum: committee-based active learning for NequIP interatomic potentials"
 type: software
 version: 0.1.0
+date-released: "2026-12-10"
+repository-code: "https://github.com/ParfIPMS/kvorum"
 license: MIT
 authors:
   - family-names: Parfionov
