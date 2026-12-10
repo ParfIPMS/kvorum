@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kvorum"
-version = "0.1.0"
+version = "0.1.1"
 description = "Committee-based active learning for NequIP interatomic potentials"
 readme = "README.md"
 license = "MIT"
