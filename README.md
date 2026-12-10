@@ -1,43 +1,66 @@
-# Active Learning for MLIPs
+# kvorum
 
-A modular, plug-and-play active learning workflow for training Machine Learning Interatomic Potentials (MLIPs).
+Committee-based active learning for [NequIP](https://github.com/mir-group/nequip)
+interatomic potentials.
+
+A committee (*kvorum*, "quorum") of NequIP models, trained on the same data from
+different seeds, runs molecular dynamics and flags the configurations its members
+disagree on. Those are labelled with a reference method and added to the training
+set, and the loop repeats until the disagreement falls below the thresholds you set.
+
+- **Model:** NequIP 0.16-0.19. Training, compilation and model loading are the only
+  NequIP-specific steps and live in `trainer.py`, `compiler.py` and `nequip_backend.py`.
+- **Reference method:** pluggable. Quantum ESPRESSO (local, or split between a
+  workstation and a PBS cluster), any ASE calculator, or your own runner class.
+- **Loop:** unattended, restartable at any phase, controllable while it runs.
+
+## Install
+
+```bash
+pip install "kvorum[nequip]"        # or: pip install -e ".[nequip,soap,test]" from a clone
+```
+
+NequIP itself and a matching PyTorch build are best installed first, following the
+NequIP instructions for your GPU. The `soap` extra (dscribe) is only needed for the
+SOAP diversity filter.
 
 ## Quick Start
 
-### 1. Copy the example config to your project
+### 1. Get the example configs
 
 ```bash
-cp <kvorum>/examples/al_config.yaml ./
-cp <kvorum>/examples/nequip_config.yaml ./
+kvorum --init .          # writes al_config.yaml and nequip_config.yaml here
 ```
 
-### 2. Edit the config for your system
+### 2. Edit them for your system
 
 ```yaml
 # al_config.yaml - minimal changes needed:
 project:
-  name: my_material          # Used for wandb, file naming
-  base_dir: /path/to/my/active_learning
-
+  name: my_material          # run and file naming
 paths:
+  base_dir: /path/to/my/active_learning
   relaxed_structure: /path/to/POSCAR_relaxed
-  pseudo_dir: /path/to/pseudopotentials
 
-pseudopotentials:
-  Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # ... your elements
+dft:
+  code: qe
+  qe:
+    pseudo_dir: /path/to/pseudopotentials
+    pseudopotentials:
+      Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
 ```
 
-### 3. Run the active learning
+Put the seed dataset at `<base_dir>/dataset/1/dataset.xyz` (extxyz with energy,
+forces and stress).
+
+### 3. Run
 
 ```bash
-# Start from iteration 1
 kvorum --config al_config.yaml --iter 1
 
-# Or run with nohup (recommended for long runs)
+# long runs
 nohup kvorum --config al_config.yaml --iter 1 > al.log 2>&1 &
 
-# Check status
 kvorum --config al_config.yaml --status
 ```
 
@@ -198,33 +221,69 @@ selection:
 - More candidates = faster convergence but more DFT cost
 - Typical: 10-30 structures per iteration
 
-### DFT Settings
+### Reference calculations (`dft`)
+
+`dft.code` picks the backend; the section named after it holds its settings.
+The keys directly under `dft` are the same for every backend.
 
 ```yaml
 dft:
-  code: qe                      # qe, vasp, or custom
-  ecutwfc: 90.0                 # Plane-wave cutoff (Ry for QE)
-  kpts: [4, 4, 4]               # K-point grid
+  code: qe                      # qe | qe_distributed | ase | custom
+  poll_interval: 60             # completion check cadence (s)
+  timeout: 172800               # give up waiting after this (s)
+  min_success_rate: 0.5         # go on once this fraction has finished
 
-  # QE-specific
-  np: 22                        # MPI processes
-  npool: 2                      # K-point pools
-  parallel_runs: 2              # Parallel QE jobs
-
-  # System-specific (customize for your material)
-  system_params:
-    nspin: 2                    # Spin-polarized
-    starting_magnetization: 0.1 # For magnetic systems
+  qe:                           # Quantum ESPRESSO (pw.x)
+    pseudo_dir: /path/to/pseudopotentials
+    pseudopotentials:
+      Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
+      B: B.pbe-n-kjpaw_psl.1.0.0.UPF
+    ecutwfc: 90.0               # Ry; ecutrho defaults to 4 x ecutwfc
+    kpts: [4, 4, 4]
+    np: 22                      # MPI processes per job
+    npool: 2                    # k-point pools
+    parallel_runs: 2            # job scripts run side by side
+    command: "mpirun -np {np} pw.x -nk {npool}"   # how pw.x is launched
+    env: []                     # shell lines for the top of each job script
+    system_params:              # anything for &SYSTEM
+      ecutrho: 720.0
+      nspin: 2
+      starting_magnetization: 0.1
 ```
 
-### Pseudopotentials
+Any other code that ASE can drive:
 
 ```yaml
-pseudopotentials:
-  Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
-  Zr: Zr.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # Add all elements in your system
+dft:
+  code: ase
+  ase:
+    calculator: ase.calculators.vasp.Vasp     # dotted path to the calculator class
+    calculator_kwargs: {xc: pbe, encut: 520, kpts: [4, 4, 4]}
+    parallel_runs: 1
 ```
+
+Settings that differ between structures go under `sampling.structures[].dft_params`.
+kvorum does not interpret them: they travel with every candidate drawn from that
+structure and reach the backend as its per-structure `metadata`. `kpts`, `koffset`
+and `ecutwfc` directly on a structure entry are shorthands the Quantum ESPRESSO
+backend understands.
+
+The older layout (QE keys directly under `dft`, a top-level `pseudopotentials`
+block and `paths.pseudo_dir`) is still read.
+
+### NequIP options (`nequip`)
+
+```yaml
+nequip:
+  compile_modifiers: [enable_OpenEquivariance]   # passed to nequip-compile (NequIP >= 0.19)
+  compile_workers: 1                             # models compiled at a time (default: all)
+  calculator:
+    neighborlist_backend: vesin                  # passed to the ASE calculator
+```
+
+All optional. The NequIP model itself is described by `nequip_config.yaml`, an
+ordinary NequIP training config that kvorum copies per seed, filling in the seed,
+the dataset paths and the run name.
 
 ## Advanced Features (production parity)
 
@@ -342,14 +401,13 @@ with the same command (no `--iter/--phase`). The state file now takes precedence
 config's `start_iteration`, which only applies to a fresh project. A config reload that
 fails to parse is ignored with a warning (the running config is kept).
 
-### Per-structure k-grid grouping + CPU pinning (QE)
+### Per-structure k-grid grouping (QE)
 
-The DFT runner groups candidates by `(ecutwfc, kpts, koffset)` and emits one QE
-batch per group, so a mixed multi-structure selection gets the correct k-sampling
-and cutoff per phase. `dft.cpu_pin_lists` (e.g. `["0-21", "22-43"]`) optionally
-pins each parallel run via Intel-MPI affinity; leave it unset for portability.
-Per-structure DFT params are carried automatically through `selected_ids.json` —
-they are not config keys.
+The Quantum ESPRESSO backend groups candidates by `(ecutwfc, kpts, koffset)` and
+emits one batch per group, so a mixed multi-structure selection gets the correct
+k-sampling and cutoff per phase. With several job scripts side by side, make sure
+they do not share cores: with Open MPI add `--bind-to none` to `dft.qe.command`;
+with Intel MPI, `dft.qe.cpu_pin_lists` (e.g. `["0-21", "22-43"]`) pins each script.
 
 ## Weights & Biases Integration
 
@@ -448,28 +506,33 @@ base_dir/
 
 ### Custom DFT Code
 
-Implement the `DFTRunner` interface:
+Subclass `DFTRunnerBase` and point the config at it:
 
 ```python
-from kvorum.dft_runner import DFTRunnerBase
+from kvorum.dft import DFTRunnerBase
 
-class VASPRunner(DFTRunnerBase):
-    def generate_inputs(self, structures, output_dir):
-        # Generate VASP input files
-        ...
+class MyRunner(DFTRunnerBase):
+    def generate_inputs(self, structures, structure_ids, output_dir, metadata=None, **kwargs):
+        ...   # write one input per structure; metadata[i] holds its dft_params
+        return True
 
-    def run_calculations(self, output_dir):
-        # Submit/run VASP jobs
-        ...
+    def run_calculations(self, output_dir, **kwargs):
+        ...   # start the jobs, return the Popen handles
+        return processes
 
     def check_completion(self, output_dir, n_expected):
-        # Check if calculations finished
         ...
+        return n_completed, n_failed
 
-# In config:
+    def get_output_pattern(self):
+        return '*.out'     # files ase.io.read can turn into labelled frames
+```
+
+```yaml
 dft:
   code: custom
-  custom_runner: path.to.VASPRunner
+  custom_runner: mypackage.runners.MyRunner
+  custom_params: {...}      # passed to MyRunner(...)
 ```
 
 ### Custom Calculator
@@ -559,8 +622,19 @@ for iteration in range(1, 20):
 kvorum --config al_config.yaml --iter 1
 ```
 
+## Tests
+
+```bash
+pip install -e ".[test]" && pytest
+```
+
+The suite needs no NequIP model, GPU or DFT code: it runs the loop with a
+Lennard-Jones committee and ASE's EMT as the reference method.
+
 ## Citation
 
-If you use this code, please cite:
-- NequIP: https://github.com/mir-group/nequip
-- This active learning framework (if published)
+See `CITATION.cff`. Please also cite NequIP (https://github.com/mir-group/nequip).
+
+## License
+
+MIT, see `LICENSE`.

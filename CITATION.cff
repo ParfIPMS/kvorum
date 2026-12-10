@@ -1,0 +1,18 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below."
+title: "kvorum: committee-based active learning for NequIP interatomic potentials"
+type: software
+version: 0.1.0
+license: MIT
+authors:
+  - family-names: Parfionov
+    given-names: Oleksandr
+    affiliation: "Frantsevich Institute for Problems of Materials Science, NAS of Ukraine"
+  - family-names: Vasiliev
+    given-names: Oleksandr
+    affiliation: "Frantsevich Institute for Problems of Materials Science, NAS of Ukraine"
+keywords:
+  - active learning
+  - machine-learning interatomic potentials
+  - NequIP
+  - query by committee
