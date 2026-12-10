@@ -192,6 +192,9 @@ def sample_one_structure(job: Dict) -> int:
                 temperature=int(temperature),
                 pressure=int(pressure),
             )
+            if entry.get('dft_params'):
+                # opaque per-structure settings for the DFT backend
+                kvps['dft_params'] = json.dumps(entry['dft_params'], sort_keys=True)
             if entry.get('ecutwfc') is not None:
                 # Per-structure plane-wave cutoff; dft_runner reads this back
                 # so candidates with different cutoffs become separate QE groups.

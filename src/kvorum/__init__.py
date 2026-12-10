@@ -55,11 +55,9 @@ from .merger import run_merge, clean_atoms_for_mlip, structure_hash, assign_spli
 from .reporter import run_report, plot_convergence_history
 from .checker import run_check, check_improvement
 from .trainer import run_training, generate_nequip_config
-from .dft_runner import (
-    DFTRunnerBase,
-    QuantumEspressoRunner,
-    run_dft_calculations,
-)
+from .dft import DFTRunnerBase, run_dft_calculations, build_runner
+from .dft.qe import QuantumEspressoRunner
+from .dft.ase_calculator import ASECalculatorRunner
 
 __all__ = [
     # Main workflow functions
@@ -75,6 +73,8 @@ __all__ = [
     # DFT runners
     'DFTRunnerBase',
     'QuantumEspressoRunner',
+    'ASECalculatorRunner',
+    'build_runner',
     # Utility functions
     'generate_nequip_config',
     'ensure_standard_cell',

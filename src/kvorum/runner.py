@@ -183,46 +183,9 @@ class ActiveLearningRunner:
         return 1
 
     def _get_dft_runner(self):
-        """Create DFT runner based on config."""
-        from .dft_runner import QuantumEspressoRunner
-
-        dft_config = self.config.get('dft', self.config.get('qe', {}))
-        code = dft_config.get('code', 'qe')
-
-        if code in ('qe', 'quantum_espresso'):
-            # Get paths config
-            paths = self.config.get('paths', {})
-
-            # &SYSTEM extras: merge an explicit system_params block with the
-            # convenience top-level keys (nspin, degauss) the QE config exposes.
-            system_params = dict(dft_config.get('system_params', {}))
-            for key in ('nspin', 'degauss'):
-                if key in dft_config:
-                    system_params[key] = dft_config[key]
-
-            return QuantumEspressoRunner(
-                pseudopotentials=self.config['pseudopotentials'],
-                pseudo_dir=paths.get('pseudo_dir', './pseudos'),
-                ecutwfc=dft_config.get('ecutwfc', 60.0),
-                kpts=tuple(dft_config.get('kpts', [4, 4, 4])),
-                koffset=tuple(dft_config.get('koffset', [0, 0, 0])),
-                calculation=dft_config.get('calculation', 'scf'),
-                np=dft_config.get('np', 4),
-                npool=dft_config.get('npool', 1),
-                parallel_runs=dft_config.get('parallel_runs', 1),
-                system_params=system_params,
-                cpu_pin_lists=dft_config.get('cpu_pin_lists'),
-            )
-        elif code == 'custom':
-            # Import custom runner from config
-            import importlib
-            module_path = dft_config['custom_runner']
-            module_name, class_name = module_path.rsplit('.', 1)
-            module = importlib.import_module(module_name)
-            runner_class = getattr(module, class_name)
-            return runner_class(**dft_config.get('custom_params', {}))
-        else:
-            raise ValueError(f"Unknown DFT code: {code}")
+        """Create the reference-calculation runner described by the config."""
+        from .dft import build_runner
+        return build_runner(self.config)
 
     def run(self, start_iteration: Optional[int] = None, start_phase: Optional[str] = None):
         """Run the active learning workflow."""
@@ -261,7 +224,7 @@ class ActiveLearningRunner:
         from .sampler import run_sampling, run_strained_sampling
         from .selector import run_selection
         from .reporter import run_report
-        from .dft_runner import run_dft_calculations
+        from .dft import run_dft_calculations, dft_section, default_subdir
         from .merger import run_merge
         from .checker import run_check
 
@@ -411,24 +374,22 @@ class ActiveLearningRunner:
 
                 elif phase == 'DFT':
                     dft_runner = self._get_dft_runner()
-                    dft_cfg = cfg.get('dft', cfg.get('qe', {}))
+                    dft_cfg = dft_section(cfg)
                     success = run_dft_calculations(
                         self.base_dir, iteration, dft_runner,
-                        dft_subdir=dft_cfg.get('subdir', 'qe'),
+                        dft_subdir=default_subdir(cfg),
                         poll_interval=dft_cfg.get('poll_interval', 60),
                         timeout=dft_cfg.get('timeout', 2 * 86400),
                         min_success_rate=dft_cfg.get('min_success_rate', 0.5),
-                        global_kpts=tuple(dft_cfg['kpts']) if 'kpts' in dft_cfg else None,
-                        global_koffset=tuple(dft_cfg['koffset']) if 'koffset' in dft_cfg else None,
-                        global_ecutwfc=dft_cfg.get('ecutwfc'),
                     )
 
                 elif phase == 'MERGE':
-                    dft_cfg = cfg.get('dft', cfg.get('qe', {}))
+                    dft_cfg = dft_section(cfg)
                     success = run_merge(
                         self.base_dir, iteration,
-                        dft_subdir=dft_cfg.get('subdir', 'qe'),
-                        dft_pattern=dft_cfg.get('output_pattern', '*.pwo'),
+                        dft_subdir=default_subdir(cfg),
+                        dft_pattern=(dft_cfg.get('output_pattern')
+                                     or self._get_dft_runner().get_output_pattern()),
                         split_fractions=training_cfg.get('split'),
                     )
 
@@ -512,12 +473,28 @@ Examples:
   kvorum --config al_config.yaml --status
 """
     )
-    parser.add_argument('--config', required=True, help='Config file path (YAML)')
+    parser.add_argument('--config', help='Config file path (YAML)')
+    parser.add_argument('--init', metavar='DIR', help='Write example al_config.yaml and nequip_config.yaml to DIR and exit')
     parser.add_argument('--iter', type=int, help='Start from specific iteration')
     parser.add_argument('--phase', choices=PHASES, help='Start from specific phase')
     parser.add_argument('--status', action='store_true', help='Show current status')
 
     args = parser.parse_args()
+
+    if args.init:
+        import shutil
+        target = Path(args.init)
+        target.mkdir(parents=True, exist_ok=True)
+        for src in sorted((Path(__file__).parent / 'examples').glob('*.yaml')):
+            dst = target / src.name
+            if dst.exists():
+                print(f"{dst} exists, not overwritten")
+            else:
+                shutil.copy(src, dst)
+                print(f"wrote {dst}")
+        return
+    if not args.config:
+        parser.error('--config is required (or use --init DIR)')
 
     runner = ActiveLearningRunner(args.config)
 

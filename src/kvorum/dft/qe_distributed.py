@@ -5,7 +5,7 @@ restricted rsync keys.
 Topology (no shell access to the cluster is needed from the workstation):
 
     workstation --(rsync, write-only key)--> cluster:~/al_inbox/<batch>/...   (inputs, cancel lists)
-    cluster cron (bitp/bitp_cron.sh)       : moves batches to ~/sic_dft/b4c_al/<batch>/, qsub's frames,
+    cluster cron (examples/cluster/bitp/bitp_cron.sh)       : moves batches to ~/sic_dft/b4c_al/<batch>/, qsub's frames,
                                              qdel's frames the workstation took over
     workstation <--(rsync, read-only key)-- cluster:~/sic_dft/b4c_al/<batch>/*/*.pwo
 
@@ -23,16 +23,14 @@ Scheduling
 Use in al_config.yaml::
 
     dft:
-      code: custom
-      custom_runner: kvorum.distributed_dft.DistributedQERunner
-      output_pattern: "*/*.pwo"
+      code: qe_distributed
       min_success_rate: 0.3
-      custom_params: {...}            # see DistributedQERunner.__init__
+      qe_distributed: {...}           # see DistributedQERunner.__init__
 
 CLI (started by the runner, not by hand)::
 
-    python -m kvorum.distributed_dft worker --plan <dft_dir>/plan.json
-    python -m kvorum.distributed_dft sync   --plan <dft_dir>/plan.json
+    python -m kvorum.dft.qe_distributed worker --plan <dft_dir>/plan.json
+    python -m kvorum.dft.qe_distributed sync   --plan <dft_dir>/plan.json
 """
 import argparse
 import json
@@ -47,7 +45,7 @@ from typing import Dict, List, Optional, Tuple
 from ase import Atoms
 from ase.io import write
 
-from .dft_runner import DFTRunnerBase
+from .base import DFTRunnerBase
 
 DONE_MARK = "JOB DONE"
 
@@ -166,12 +164,12 @@ class DistributedQERunner(DFTRunnerBase):
         procs = []
         # children must import THIS kvorum (the package root of this file), not another install
         env = dict(os.environ)
-        root = str(Path(__file__).resolve().parents[1])
+        root = str(Path(__file__).resolve().parents[2])
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         for role in (["worker", "sync"] if remote else ["worker"]):
             log = open(output_dir / f"_{role}.log", "a")
             procs.append(subprocess.Popen(
-                [sys.executable, "-m", "kvorum.distributed_dft", role, "--plan", str(output_dir / "plan.json")],
+                [sys.executable, "-m", "kvorum.dft.qe_distributed", role, "--plan", str(output_dir / "plan.json")],
                 cwd=output_dir, stdout=log, stderr=subprocess.STDOUT, env=env))
         return procs
 

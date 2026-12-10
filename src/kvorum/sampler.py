@@ -89,6 +89,7 @@ def _normalize_structures(
                     else default_ecutwfc
                 ),
                 'strained': bool(s.get('strained', False)),
+                'dft_params': dict(s.get('dft_params') or {}),
             })
         return normalized
 
@@ -106,6 +107,7 @@ def _normalize_structures(
         'koffset': tuple(default_koffset),
         'ecutwfc': default_ecutwfc,
         'strained': True,
+        'dft_params': {},
     }]
 
 
@@ -297,6 +299,7 @@ def _run_parallel_sampling(
                 'supercell': list(entry['supercell']),
                 'kpts': list(entry['kpts']),
                 'koffset': list(entry['koffset']),
+                'dft_params': dict(entry.get('dft_params') or {}),
                 'ecutwfc': (
                     float(entry['ecutwfc']) if entry.get('ecutwfc') is not None
                     else None
@@ -436,6 +439,7 @@ def _run_parallel_strained_sampling(
                 'supercell': list(entry['supercell']),
                 'kpts': list(entry['kpts']),
                 'koffset': list(entry['koffset']),
+                'dft_params': dict(entry.get('dft_params') or {}),
                 'ecutwfc': (
                     float(entry['ecutwfc']) if entry.get('ecutwfc') is not None
                     else None
@@ -940,6 +944,9 @@ def run_sampling(
                     temperature=int(temperature),
                     pressure=int(pressure),
                 )
+                if entry.get('dft_params'):
+                    # opaque per-structure settings for the DFT backend
+                    kvps['dft_params'] = json.dumps(entry['dft_params'], sort_keys=True)
                 if entry.get('ecutwfc') is not None:
                     # Stored as float in kvp; dft_runner reads it back per-row
                     # so candidates with different cutoffs get separate QE groups.
@@ -1495,6 +1502,9 @@ def run_strained_sampling(
                     temperature=int(temp),
                     strain_type=desc,
                 )
+                if entry.get('dft_params'):
+                    # opaque per-structure settings for the DFT backend
+                    kvps['dft_params'] = json.dumps(entry['dft_params'], sort_keys=True)
                 if entry.get('ecutwfc') is not None:
                     kvps['ecutwfc'] = float(entry['ecutwfc'])
                 with connect(str(db_path)) as db:

@@ -180,7 +180,7 @@ def run_compilation(
         return already_compiled == len(seeds)
 
     # Run compilations in parallel
-    print(f"\n  Compiling {len(tasks)} models in parallel...")
+    print(f"\n  Compiling {len(tasks)} models...")
     for seed, ckpt, _ in tasks:
         print(f"  seed{seed}: Compiling from {ckpt.parent.name}/{ckpt.name}...")
 

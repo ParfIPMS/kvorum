@@ -1,5 +1,5 @@
 #!/bin/bash
-# Cluster side of kvorum.distributed_dft (BITP, PBS). Run from cron every 5 min:
+# Cluster side of kvorum.dft.qe_distributed (BITP, PBS). Run from cron every 5 min:
 #   */5 * * * * $HOME/al_bitp/bitp_cron.sh >> $HOME/al_bitp/cron.log 2>&1
 #
 # ~/al_inbox/<batch>/   written by the workstation (write-only rrsync key); taken once READY exists

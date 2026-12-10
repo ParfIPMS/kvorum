@@ -180,6 +180,9 @@ def sample_one_structure_strained(job: Dict) -> int:
                 temperature=int(temp),
                 strain_type=desc,
             )
+            if entry.get('dft_params'):
+                # opaque per-structure settings for the DFT backend
+                kvps['dft_params'] = json.dumps(entry['dft_params'], sort_keys=True)
             if entry.get('ecutwfc') is not None:
                 kvps['ecutwfc'] = float(entry['ecutwfc'])
             with connect(str(db_path)) as db:

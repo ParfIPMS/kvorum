@@ -235,6 +235,7 @@ def _collect_from_db(
         data['kpts_str'].append(row.get('kpts_str'))
         data['koffset_str'].append(row.get('koffset_str'))
         data['ecutwfc'].append(row.get('ecutwfc'))  # float or None
+        data['dft_params'].append(row.get('dft_params'))  # JSON string or None
         # Strain provenance — present only on strained-DB rows the strained
         # sampler tagged. NPT rows and older strained rows return None. Used by
         # the strain-category quota to ensure off-diagonal elastic frames don't
@@ -707,7 +708,7 @@ def run_selection(
                 'forces_max_cv', 'forces_mean_cv', 'stress_max_cv', 'stress_mean_cv',
                 'row_id', 'volume_per_atom', 'source', 'db_path', 'c_strain',
                 # multi-structure AL columns (per-row source + k-grid + ecutwfc tags)
-                'source_name', 'kpts_str', 'koffset_str', 'ecutwfc',
+                'source_name', 'kpts_str', 'koffset_str', 'ecutwfc', 'dft_params',
                 # strain-category provenance (None for NPT and untagged strained rows)
                 'strain_type',
                 # sampling conditions (balanced selection)
@@ -1468,6 +1469,11 @@ def run_selection(
             'ecutwfc': (float(ecutwfc_arr[idx]) if ecutwfc_arr is not None
                         and len(ecutwfc_arr) > idx
                         and ecutwfc_arr[idx] is not None else None),
+            # Backend-specific per-structure settings, passed through untouched.
+            'dft_params': (json.loads(data['dft_params'][idx])
+                           if data.get('dft_params') is not None
+                           and len(data['dft_params']) > idx
+                           and data['dft_params'][idx] else None),
         })
 
     # Sort by uncertainty for display (but selection order doesn't matter for DFT)

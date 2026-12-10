@@ -30,8 +30,6 @@ max_iterations: 50               # Safety limit on the outer loop
 # -----------------------------------------------------------------------------
 paths:
   base_dir: /path/to/your/active_learning   # all outputs created under here
-  pseudo_dir: /path/to/pseudopotentials
-
   # Legacy single-structure starting point. Used only when sampling.structures
   # (below) is absent. Prefer the structures list for new projects.
   relaxed_structure: /path/to/POSCAR_relaxed
@@ -125,7 +123,8 @@ sampling:
   #   supercell [nx,ny,nz] repetitions applied before MD
   #   kpts      Monkhorst-Pack grid (supercell frame) for the DFT step
   #   koffset   [0,0,0] or [1,1,1] grid shift (per structure)
-  #   ecutwfc   plane-wave cutoff (Ry); falls back to dft.ecutwfc when omitted
+  #   ecutwfc   plane-wave cutoff (Ry); falls back to the backend's global value
+  #   dft_params  any other per-structure settings, handed to the DFT backend as is
   #   strained  also include this structure in strained sampling
   #   enabled   set false to skip without deleting the entry
   # structures:
@@ -222,44 +221,47 @@ selection:
   #   soap_l_max: 4
 
 # -----------------------------------------------------------------------------
-# DFT Settings (Quantum ESPRESSO)
+# Reference calculations
 # -----------------------------------------------------------------------------
+# dft.code picks the backend (qe | qe_distributed | ase | custom); the section
+# named after it holds that backend's settings. See the README for the others.
 dft:
-  code: qe                       # 'qe' or 'custom' (see README: Custom DFT Code)
-  subdir: qe
-  output_pattern: "*.pwo"
-
-  # Global fallbacks. Per-structure kpts/koffset/ecutwfc from sampling.structures
-  # are attached to each candidate and take precedence; QE inputs are grouped by
-  # (ecutwfc, kpts, koffset) so mixed-grid batches are handled correctly.
-  ecutwfc: 90.0
-  kpts: [4, 4, 4]
-  koffset: [0, 0, 0]
-
-  np: 22                         # MPI processes per run
-  npool: 2                       # k-point pools
-  parallel_runs: 2               # parallel QE job scripts
-  calculation: scf               # 'scf' (single-point) or 'relax'
-
-  # Extra &SYSTEM namelist entries. nspin/degauss may also be given here as
-  # shorthand top-level keys (merged into system_params automatically).
-  # nspin: 1
-  # degauss: 0.01
-  system_params: {}
-
-  # Optional CPU pinning for the generated run scripts. One entry per parallel
-  # run (indexed run_id % len); injects Intel-MPI I_MPI_PIN_PROCESSOR_LIST.
-  # Leave unset for portability.
-  # cpu_pin_lists: ["0-21", "22-43"]
-
+  code: qe
   poll_interval: 60              # completion check cadence (s)
-  timeout: 172800               # max wait (s); 172800 = 48 h
+  timeout: 172800                # max wait (s); 172800 = 48 h
   min_success_rate: 0.5          # proceed once this fraction of jobs succeed
 
+  qe:
+    pseudo_dir: /path/to/pseudopotentials
+    pseudopotentials:            # element -> file in pseudo_dir
+      # Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
+      # B:  B.pbe-n-kjpaw_psl.1.0.0.UPF
+      Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
+
+    # Global values. Per-structure kpts/koffset/ecutwfc from sampling.structures
+    # take precedence; inputs are grouped by (ecutwfc, kpts, koffset).
+    ecutwfc: 90.0
+    kpts: [4, 4, 4]
+    koffset: [0, 0, 0]
+    calculation: scf             # 'scf' (single-point) or 'relax'
+
+    np: 22                       # MPI processes per job
+    npool: 2                     # k-point pools
+    parallel_runs: 2             # job scripts run side by side
+    # How pw.x is launched ({np}, {npool} are filled in). With Open MPI and
+    # parallel_runs > 1 add "--bind-to none" so the jobs do not share cores.
+    command: "mpirun -np {np} pw.x -nk {npool}"
+    # env: ["module load qe/7.5"]   # shell lines for the top of each job script
+
+    # Extra &SYSTEM entries (ecutrho defaults to 4 x ecutwfc when not given).
+    # nspin and degauss may also be given one level up as shorthands.
+    system_params: {}
+
 # -----------------------------------------------------------------------------
-# Pseudopotentials  (element -> filename in paths.pseudo_dir)
+# NequIP options (all optional)
 # -----------------------------------------------------------------------------
-pseudopotentials:
-  # Ti: Ti.pbe-spn-kjpaw_psl.1.0.0.UPF
-  # B:  B.pbe-n-kjpaw_psl.1.0.0.UPF
-  Fe: Fe.pbe-spn-kjpaw_psl.1.0.0.UPF
+# nequip:
+#   compile_modifiers: [enable_OpenEquivariance]   # NequIP >= 0.19
+#   compile_workers: 1                             # models compiled at a time
+#   calculator:
+#     neighborlist_backend: vesin

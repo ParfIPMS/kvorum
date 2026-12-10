@@ -37,6 +37,7 @@ writes the uncertainty metrics. The **sampler** then tags each row via
 | `kpts_str` | str | sampler | k-grid in supercell frame, space-joined e.g. `"4 4 4"` |
 | `koffset_str` | str | sampler | grid shift, space-joined e.g. `"0 0 0"` |
 | `ecutwfc` | float (opt) | sampler | per-structure plane-wave cutoff (Ry); omitted → global fallback |
+| `dft_params` | str (opt) | sampler | JSON of the structure's `dft_params`; opaque to the core, handed to the DFT backend |
 | `temperature`, `pressure` | float | sampler | sampling condition |
 | `strain_type` | str (opt) | strained sampler | e.g. `"shear_xy_+0.005"`; absent for NPT rows |
 
