@@ -27,6 +27,10 @@ def rlx_multi_inp(
 
     shell_inc = '#! /bin/bash\n\n'
 
+    # An explicit ecutrho in the &SYSTEM parameters wins; dual 4 is only the default.
+    # (Keyword arguments override input_data in ASE's writer, so it must be resolved here.)
+    ecutrho = qe_params_c.get('system', {}).get('ecutrho', ecut * 4)
+
     for prefix, structure, tmp_dir in zip(prefixes, structures, tmp_dirs):
         qe_params_c['control']['outdir'] = tmp_dir
         with open('{}{}.rlx.in'.format(wkdir, prefix), 'w+') as f:
@@ -38,7 +42,7 @@ def rlx_multi_inp(
                               koffset=koffset,
                               prefix=prefix + '_rlx',
                               ecutwfc=ecut,
-                              ecutrho=ecut * 4,
+                              ecutrho=ecutrho,
                               tstress=tstress,
                               tprnfor=tprnfor,
                               pseudo_dir=pseudo_dir,
