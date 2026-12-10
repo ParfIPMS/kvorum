@@ -1,5 +1,7 @@
 # kvorum
 
+[![DOI](https://zenodo.org/badge/DOI/10.5281/zenodo.25050547.svg)](https://doi.org/10.5281/zenodo.25050547)
+
 Committee-based active learning for [NequIP](https://github.com/mir-group/nequip)
 interatomic potentials.
 
@@ -633,7 +635,9 @@ Lennard-Jones committee and ASE's EMT as the reference method.
 
 ## Citation
 
-See `CITATION.cff`. Please also cite NequIP (https://github.com/mir-group/nequip).
+Cite the archived release: https://doi.org/10.5281/zenodo.25050547 (this DOI always resolves to
+the latest version; each release also has its own DOI on the Zenodo record). Author and title
+metadata are in `CITATION.cff`. Please also cite NequIP (https://github.com/mir-group/nequip).
 
 ## License
 

@@ -5,9 +5,9 @@ restricted rsync keys.
 Topology (no shell access to the cluster is needed from the workstation):
 
     workstation --(rsync, write-only key)--> cluster:~/al_inbox/<batch>/...   (inputs, cancel lists)
-    cluster cron (examples/cluster/bitp/bitp_cron.sh)       : moves batches to ~/sic_dft/b4c_al/<batch>/, qsub's frames,
+    cluster cron (examples/cluster/pbs/pbs_cron.sh)         : moves batches to ~/kvorum_dft/al/<batch>/, qsub's frames,
                                              qdel's frames the workstation took over
-    workstation <--(rsync, read-only key)-- cluster:~/sic_dft/b4c_al/<batch>/*/*.pwo
+    workstation <--(rsync, read-only key)-- cluster:~/kvorum_dft/al/<batch>/*/*.pwo
 
 Scheduling
     * Frames are split between the workstation (one QE job at a time) and the cluster
@@ -82,7 +82,7 @@ class DistributedQERunner(DFTRunnerBase):
         kpts: default k-grid (per-structure ``kpts`` from the sampler metadata wins)
         local: {np, nk, env: [shell lines], pw: path, rate_per_hour, steal (default true)}
         remote: {enabled, host, user, port, inbox_key, pull_key, inbox_root ("" = rrsync root),
-                 results_subdir (relative to the read-only root, e.g. "b4c_al"),
+                 results_subdir (relative to the read-only root, e.g. "al"),
                  pseudo_dir (absolute on the cluster), slots, rate_per_hour_per_slot}
         deadline_factor, queue_slack_h, sync_interval_min
     """
@@ -96,7 +96,7 @@ class DistributedQERunner(DFTRunnerBase):
         self.qe = qe or {}
         self.kpts = tuple(kpts)
         self.local = {"np": 12, "nk": 2, "env": [], "pw": "pw.x", "rate_per_hour": 1.0, **(local or {})}
-        self.remote = {"enabled": False, "port": 22, "inbox_root": "", "results_subdir": "b4c_al",
+        self.remote = {"enabled": False, "port": 22, "inbox_root": "", "results_subdir": "al",
                        "slots": 4, "rate_per_hour_per_slot": 0.9, **(remote or {})}
         self.deadline_factor = deadline_factor
         self.queue_slack_h = queue_slack_h

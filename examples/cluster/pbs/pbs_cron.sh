@@ -1,21 +1,21 @@
 #!/bin/bash
-# Cluster side of kvorum.dft.qe_distributed (BITP, PBS). Run from cron every 5 min:
-#   */5 * * * * $HOME/al_bitp/bitp_cron.sh >> $HOME/al_bitp/cron.log 2>&1
+# Cluster side of kvorum.dft.qe_distributed (a PBS cluster). Run from cron every 5 min:
+#   */5 * * * * $HOME/kvorum_pbs/pbs_cron.sh >> $HOME/kvorum_pbs/cron.log 2>&1
 #
 # ~/al_inbox/<batch>/   written by the workstation (write-only rrsync key); taken once READY exists
 # ~/al_inbox/cancel/<batch>.txt   frames the workstation took over -> qdel if still queued
-# ~/sic_dft/b4c_al/<batch>/<frame>/   work + results (the workstation pulls *.pwo read-only)
+# ~/kvorum_dft/al/<batch>/<frame>/   work + results (the workstation pulls *.pwo read-only)
 # Per frame: .submitted (PBS job id), .started, done | failed, .cancelled
 set -u
 export PATH=/opt/pbs/bin:$PATH
 USER=${USER:-$(id -un)}
 INBOX=$HOME/al_inbox
-WORK=$HOME/sic_dft/b4c_al
-JOB=$HOME/al_bitp/job.pbs
+WORK=$HOME/kvorum_dft/al
+JOB=$HOME/kvorum_pbs/job.pbs
 MAXQ=${MAXQ:-8}          # max queued+running jobs of this pipeline at any time
 NCPU_CHOICES="16 8"     # 32-rank jobs fail: OpenMPI sees 16 physical cores on the 32-ncpu nodes ("not enough slots")
 mkdir -p "$WORK" "$INBOX/cancel"
-exec 9> "$HOME/al_bitp/.lock"; flock -n 9 || exit 0
+exec 9> "$HOME/kvorum_pbs/.lock"; flock -n 9 || exit 0
 
 # 1. take complete batches
 for b in "$INBOX"/*/; do

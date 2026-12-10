@@ -1,5 +1,5 @@
 #!/bin/bash
-# One QE SCF frame for kvorum.dft.qe_distributed (submitted by bitp_cron.sh from the frame dir;
+# One QE SCF frame for kvorum.dft.qe_distributed (submitted by pbs_cron.sh from the frame dir;
 # the select line is overridden there by qsub -l with the largest free core block).
 #PBS -q long
 #PBS -l select=1:ncpus=32:mpiprocs=32
@@ -14,7 +14,7 @@ f=$(basename "$PWD")
 NP=$(wc -l < "$PBS_NODEFILE" 2>/dev/null); NP=${NP:-${NCPUS:-8}}
 # qe-7.3.1-gcc-mkl segfaulted on large cells in the ScaLAPACK subspace diagonalization (right after
 # "Starting wfcs"). With serial diagonalization (-nd 1) it runs them and is ~1.75x faster than /opt/qe-7.2
-# (b11c_d006 120 atoms, 16 cores: ~830 vs ~1450 s/SCF iteration; 2026-11-19). 7.2/7.3.1 agree to 1e-3 meV/A.
+# (120-atom cell, 16 cores: ~830 vs ~1450 s/SCF iteration; 2026-11-19). 7.2/7.3.1 agree to 1e-3 meV/A.
 NAT=$(grep -ioE "nat *= *[0-9]+" pw.in | grep -oE "[0-9]+")
 PW=$HOME/opt/qe-7.3.1-gcc-mkl/bin/pw.x
 ND=""
@@ -22,7 +22,7 @@ if [ "${NAT:-0}" -ge 60 ]; then ND="-nd 1"; fi
 # fallback (old): if [ "${NAT:-0}" -ge 60 ]; then PW=/opt/qe-7.2/bin/pw.x; export LD_LIBRARY_PATH=/opt/qe-7.2/lib64:$LD_LIBRARY_PATH; fi
 echo "nat=$NAT pw=$PW $ND np=$NP host=$(hostname)"
 # --bind-to none: with --bind-to core every job pinned to cores 0-15, so 2-4 of our jobs sharing a node
-# ran 2-4x slower (a46/a47 had 4 each, 2026-11-19).
+# ran 2-4x slower.
 mpirun -np "$NP" --bind-to none "$PW" -nk ${NK:-4} $ND -i pw.in > "$f.pwo.part" 2>&1
 mv "$f.pwo.part" "$f.pwo"
 if grep -q "JOB DONE" "$f.pwo"; then touch done; else touch failed; fi
