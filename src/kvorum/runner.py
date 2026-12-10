@@ -319,7 +319,12 @@ class ActiveLearningRunner:
                     )
 
                 elif phase == 'COMPILE':
-                    success = run_compilation(self.base_dir, iteration, seeds)
+                    nequip_cfg = cfg.get('nequip', {})
+                    success = run_compilation(
+                        self.base_dir, iteration, seeds,
+                        modifiers=nequip_cfg.get('compile_modifiers'),
+                        max_workers=nequip_cfg.get('compile_workers'),
+                    )
 
                 elif phase == 'SAMPLE':
                     if not sampling_cfg.get('enabled', True):
@@ -345,6 +350,7 @@ class ActiveLearningRunner:
                             adaptive_sampling=sampling_cfg.get('adaptive', False),
                             parallel_workers=sampling_cfg.get('parallel_workers', 1),
                             legacy_name=self.project_name,
+                            calculator_kwargs=cfg.get('nequip', {}).get('calculator'),
                         )
 
                 elif phase == 'SAMPLE_STRAINED':
@@ -365,6 +371,7 @@ class ActiveLearningRunner:
                             include_tensile_strains=strained_cfg.get('include_tensile', True),
                             parallel_workers=sampling_cfg.get('parallel_workers', 1),
                             legacy_name=self.project_name,
+                            calculator_kwargs=cfg.get('nequip', {}).get('calculator'),
                         )
                     else:
                         logger.info("Strained sampling disabled, skipping...")

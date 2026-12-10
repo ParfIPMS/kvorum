@@ -54,7 +54,7 @@ def sample_one_structure_strained(job: Dict) -> int:
     """
     # Lazy GPU imports — only this process loads CUDA
     import torch
-    from nequip.ase import NequIPCalculator
+    from kvorum.nequip_backend import load_calculator
     from kvorum.assessor import MLPUncertainityAssessor
 
     base_dir = Path(job['base_dir'])
@@ -93,11 +93,7 @@ def sample_one_structure_strained(job: Dict) -> int:
     calculators = []
     for seed in seeds:
         model_path = built_dir / f'seed{seed}.nequip.pt2'
-        calc = NequIPCalculator.from_compiled_model(
-            compile_path=str(model_path),
-            device=device,
-            chemical_species_to_atom_type_map=True,
-        )
+        calc = load_calculator(model_path, device, **job.get('calculator_kwargs', {}))
         calculators.append(calc)
 
     assessor = MLPUncertainityAssessor(calculators, str(db_path))

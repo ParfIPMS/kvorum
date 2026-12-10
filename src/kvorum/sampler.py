@@ -260,6 +260,7 @@ def _run_parallel_sampling(
     parallel_workers: int,
     npt_subdir: str = 'npt_active_learning',
     poll_interval: int = 10,
+    calculator_kwargs: Optional[Dict] = None,
 ) -> Path:
     """
     Launch one subprocess per structure (up to ``parallel_workers`` concurrent)
@@ -288,6 +289,7 @@ def _run_parallel_sampling(
             'base_dir': str(base_dir),
             'iteration': iteration,
             'seeds': list(seeds),
+            'calculator_kwargs': dict(calculator_kwargs or {}),
             'npt_subdir': npt_subdir,
             'entry': {
                 'name': entry['name'],
@@ -398,6 +400,7 @@ def _run_parallel_strained_sampling(
     strain_magnitudes: Optional[List[float]] = None,
     include_random_strains: bool = True,
     include_tensile_strains: bool = True,
+    calculator_kwargs: Optional[Dict] = None,
 ) -> Path:
     """
     Strained-sampling twin of ``_run_parallel_sampling``. Launches one subprocess
@@ -425,6 +428,7 @@ def _run_parallel_strained_sampling(
             'base_dir': str(base_dir),
             'iteration': iteration,
             'seeds': list(seeds),
+            'calculator_kwargs': dict(calculator_kwargs or {}),
             'strained_subdir': strained_subdir,
             'entry': {
                 'name': entry['name'],
@@ -630,6 +634,7 @@ def run_sampling(
     legacy_name: str = 'structure',
     calculator_factory: Optional[Callable[[Path, int, str], 'Calculator']] = None,
     assessor_class: Optional[type] = None,
+    calculator_kwargs: Optional[Dict] = None,
 ) -> bool:
     """
     Run NPT MD and collect ensemble uncertainties.
@@ -723,6 +728,7 @@ def run_sampling(
             sample_interval=sample_interval,
             condition_weights=condition_weights_np,
             parallel_workers=parallel_workers,
+            calculator_kwargs=calculator_kwargs,
             npt_subdir=npt_subdir,
         )
         # Canonical DB is now populated; fall through to candidate-export block.
@@ -792,14 +798,10 @@ def run_sampling(
 
     if calculator_factory is None:
         # Default: NequIP compiled models
-        from nequip.ase import NequIPCalculator
+        from .nequip_backend import load_calculator
         for seed in seeds:
             model_path = built_dir / f'seed{seed}.nequip.pt2'
-            calc = NequIPCalculator.from_compiled_model(
-                compile_path=str(model_path),
-                device=device,
-                chemical_species_to_atom_type_map=True,
-            )
+            calc = load_calculator(model_path, device, **(calculator_kwargs or {}))
             calculators.append(calc)
             print(f"  Loaded: seed{seed}")
     else:
@@ -1232,6 +1234,7 @@ def run_strained_sampling(
     legacy_name: str = 'structure',
     calculator_factory: Optional[Callable[[Path, int, str], 'Calculator']] = None,
     assessor_class: Optional[type] = None,
+    calculator_kwargs: Optional[Dict] = None,
 ) -> bool:
     """
     Run strained structure sampling for elastic constants training.
@@ -1328,6 +1331,7 @@ def run_strained_sampling(
             samples_per_strain=samples_per_strain,
             sample_interval=sample_interval,
             parallel_workers=parallel_workers,
+            calculator_kwargs=calculator_kwargs,
             strained_subdir=strained_subdir,
             strain_magnitudes=strain_magnitudes,
             include_random_strains=include_random_strains,
@@ -1393,14 +1397,10 @@ def run_strained_sampling(
     calculators = []
 
     if calculator_factory is None:
-        from nequip.ase import NequIPCalculator
+        from .nequip_backend import load_calculator
         for seed in seeds:
             model_path = built_dir / f'seed{seed}.nequip.pt2'
-            calc = NequIPCalculator.from_compiled_model(
-                compile_path=str(model_path),
-                device=device,
-                chemical_species_to_atom_type_map=True,
-            )
+            calc = load_calculator(model_path, device, **(calculator_kwargs or {}))
             calculators.append(calc)
             print(f"  Loaded: seed{seed}")
     else:

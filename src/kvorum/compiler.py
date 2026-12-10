@@ -5,6 +5,7 @@ Compiles trained NequIP models to optimized .pt2 format for fast inference.
 This module is NequIP-specific but framework-agnostic in terms of the project.
 """
 
+import os
 import subprocess
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
@@ -17,6 +18,7 @@ def compile_model(
     device: str = 'cuda',
     mode: str = 'aotinductor',
     target: str = 'ase',
+    modifiers: Optional[List[str]] = None,
 ) -> bool:
     """
     Compile a single NequIP checkpoint to pt2 format.
@@ -27,6 +29,8 @@ def compile_model(
         device: Device to compile for ('cuda' or 'cpu')
         mode: Compilation mode (default: 'aotinductor')
         target: Target interface (default: 'ase')
+        modifiers: Optional ``nequip-compile --modifiers`` list, e.g.
+            ``['enable_OpenEquivariance']`` (NequIP >= 0.19)
 
     Returns:
         True if compilation succeeded
@@ -39,8 +43,20 @@ def compile_model(
         '--mode', mode,
         '--target', target
     ]
+    if modifiers:
+        cmd += ['--modifiers', *modifiers]
 
-    result = subprocess.run(cmd, capture_output=True, text=True)
+    # Each compile gets its own Inductor cache: concurrent compiles sharing one
+    # cache can corrupt each other's generated C++.
+    output = Path(output)
+    env = dict(os.environ)
+    env['TORCHINDUCTOR_CACHE_DIR'] = str(output.parent / '.inductor_cache' / output.stem)
+
+    result = subprocess.run(cmd, capture_output=True, text=True, env=env)
+    if result.returncode != 0:
+        log = output.with_suffix('.compile.log')
+        log.write_text(' '.join(cmd) + '\n\n' + result.stdout + '\n' + result.stderr)
+        print(f"  nequip-compile failed, see {log}")
     return result.returncode == 0
 
 
@@ -85,6 +101,7 @@ def _compile_task(
     ckpt: Path,
     output: Path,
     device: str,
+    modifiers: Optional[List[str]] = None,
 ) -> Tuple[int, bool]:
     """
     Run compilation for a single seed.
@@ -98,7 +115,7 @@ def _compile_task(
     Returns:
         (seed, success) tuple
     """
-    success = compile_model(ckpt, output, device)
+    success = compile_model(ckpt, output, device, modifiers=modifiers)
     return (seed, success)
 
 
@@ -112,6 +129,7 @@ def run_compilation(
     checkpoint_pattern: str = 'outputs/**/best.ckpt',
     output_pattern: str = 'seed{seed}.nequip.pt2',
     max_workers: Optional[int] = None,
+    modifiers: Optional[List[str]] = None,
 ) -> bool:
     """
     Compile all trained models for the iteration in parallel.
@@ -171,7 +189,7 @@ def run_compilation(
 
     with ThreadPoolExecutor(max_workers=n_workers) as executor:
         futures = {
-            executor.submit(_compile_task, seed, ckpt, output, device): seed
+            executor.submit(_compile_task, seed, ckpt, output, device, modifiers): seed
             for seed, ckpt, output in tasks
         }
 
