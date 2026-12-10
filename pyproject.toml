@@ -12,6 +12,7 @@ requires-python = ">=3.10"
 authors = [
     { name = "Oleksandr Parfionov", email = "o.parfionov@ipms.kyiv.ua" },
     { name = "Oleksandr Vasiliev", email = "o.vasiliev@ipms.kyiv.ua" },
+    { name = "Vladyslav Bilyi", email = "v.bilyi@ipms.kyiv.ua" },
 ]
 keywords = ["active learning", "machine-learning interatomic potentials", "NequIP", "query by committee", "DFT"]
 dependencies = [

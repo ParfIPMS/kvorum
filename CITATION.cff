@@ -11,6 +11,9 @@ authors:
   - family-names: Vasiliev
     given-names: Oleksandr
     affiliation: "Frantsevich Institute for Problems of Materials Science, NAS of Ukraine"
+  - family-names: Bilyi
+    given-names: Vladyslav
+    affiliation: "Frantsevich Institute for Problems of Materials Science, NAS of Ukraine"
 keywords:
   - active learning
   - machine-learning interatomic potentials
