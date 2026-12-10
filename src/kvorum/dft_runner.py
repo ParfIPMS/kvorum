@@ -274,7 +274,7 @@ class QuantumEspressoRunner(DFTRunnerBase):
         print(f"\nGenerating QE inputs for {len(structures)} structures...")
 
         try:
-            from myhelper.qe.scf import rlx_multi_inp
+            from kvorum._qe_inputs import rlx_multi_inp
         except ImportError:
             # Fallback: write inputs manually (global params only).
             qe_params = self._build_qe_params(structures[0], self.ecutwfc)
@@ -461,7 +461,7 @@ class QuantumEspressoRunner(DFTRunnerBase):
         qe_params: Dict,
         tmp_base_dir: str,
     ) -> bool:
-        """Manual QE input generation (fallback if myhelper.qe not available)."""
+        """Manual QE input generation (global parameters only)."""
         from ase.io.espresso import write_espresso_in
 
         for struct_id, atoms in zip(structure_ids, structures):

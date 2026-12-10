@@ -323,7 +323,7 @@ def _run_parallel_sampling(
         log_path = output_dir / f"sample_{entry['name']}.log"
         log_file = open(log_path, 'w')
         cmd = [
-            sys.executable, '-m', 'myhelper.mlp.al.sample_single',
+            sys.executable, '-m', 'kvorum.sample_single',
             str(job_info['job_path']),
         ]
         proc = subprocess.Popen(
@@ -461,7 +461,7 @@ def _run_parallel_strained_sampling(
         log_path = output_dir / f"strained_{entry['name']}.log"
         log_file = open(log_path, 'w')
         cmd = [
-            sys.executable, '-m', 'myhelper.mlp.al.sample_single_strained',
+            sys.executable, '-m', 'kvorum.sample_single_strained',
             str(job_info['job_path']),
         ]
         proc = subprocess.Popen(
@@ -778,7 +778,7 @@ def run_sampling(
     # ------------------------------------------------------------------
     # Lazy imports for GPU modules
     import torch
-    from myhelper.mlp.active_learning import MLPUncertainityAssessor
+    from kvorum.assessor import MLPUncertainityAssessor
 
     if assessor_class is None:
         assessor_class = MLPUncertainityAssessor
@@ -1380,7 +1380,7 @@ def run_strained_sampling(
     # ------------------------------------------------------------------
     # Lazy imports for GPU modules
     import torch
-    from myhelper.mlp.active_learning import MLPUncertainityAssessor
+    from kvorum.assessor import MLPUncertainityAssessor
 
     if assessor_class is None:
         assessor_class = MLPUncertainityAssessor

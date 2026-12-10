@@ -4,7 +4,7 @@
 # Copy this file to your project directory and customize for your system.
 #
 # Usage:
-#   python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+#   kvorum --config al_config.yaml --iter 1
 #
 # Every section below is optional unless noted: omit a block to fall back to the
 # simple, single-structure, top-N-by-uncertainty behaviour. The advanced blocks
@@ -12,7 +12,7 @@
 # selection quotas, SOAP diversity, per-structure k-grids) are all opt-in.
 #
 # For detailed documentation, see:
-#   /path/to/myhelper/myhelper/mlp/al/README.md
+#   the README.md of the kvorum repository
 # =============================================================================
 
 # -----------------------------------------------------------------------------

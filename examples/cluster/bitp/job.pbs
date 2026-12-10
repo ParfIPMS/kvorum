@@ -1,5 +1,5 @@
 #!/bin/bash
-# One QE SCF frame for myhelper.mlp.al.distributed_dft (submitted by bitp_cron.sh from the frame dir;
+# One QE SCF frame for kvorum.distributed_dft (submitted by bitp_cron.sh from the frame dir;
 # the select line is overridden there by qsub -l with the largest free core block).
 #PBS -q long
 #PBS -l select=1:ncpus=32:mpiprocs=32

@@ -5,13 +5,13 @@ A plug-and-play active learning workflow for training MLIPs with NequIP.
 
 Quick Start:
     1. Copy example configs to your project:
-       cp myhelper/mlp/al/examples/al_config.yaml ./
-       cp myhelper/mlp/al/examples/nequip_config.yaml ./
+       cp <kvorum>/examples/al_config.yaml ./
+       cp <kvorum>/examples/nequip_config.yaml ./
 
     2. Edit configs for your system (elements, paths, etc.)
 
     3. Run:
-       python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+       kvorum --config al_config.yaml --iter 1
 
 For detailed documentation, see README.md in this directory.
 
@@ -27,7 +27,7 @@ Workflow:
     9. CHECK     - Check convergence, decide to continue or stop
 
 Individual functions can also be imported and used standalone:
-    from myhelper.mlp.al import (
+    from kvorum import (
         run_sampling,
         run_selection,
         run_merge,

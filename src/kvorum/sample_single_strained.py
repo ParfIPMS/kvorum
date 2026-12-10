@@ -10,7 +10,7 @@ Spawned by ``sampler._run_parallel_strained_sampling`` when
 ``sampling.parallel_workers > 1``.
 
 Invoked as:
-    python -m myhelper.mlp.al.sample_single_strained <job_file.json>
+    python -m kvorum.sample_single_strained <job_file.json>
 
 The job file contains:
     base_dir, iteration, seeds, entry, temperatures, convergence,
@@ -33,7 +33,7 @@ from typing import Dict, List, Tuple
 import numpy as np
 from ase.db import connect
 
-from myhelper.mlp.al.sampler import (
+from kvorum.sampler import (
     _NonFiniteStateError,
     _StepTooSlowError,
     _StepTimeMonitor,
@@ -55,7 +55,7 @@ def sample_one_structure_strained(job: Dict) -> int:
     # Lazy GPU imports — only this process loads CUDA
     import torch
     from nequip.ase import NequIPCalculator
-    from myhelper.mlp.active_learning import MLPUncertainityAssessor
+    from kvorum.assessor import MLPUncertainityAssessor
 
     base_dir = Path(job['base_dir'])
     iteration = int(job['iteration'])
@@ -219,7 +219,7 @@ def sample_one_structure_strained(job: Dict) -> int:
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: python -m myhelper.mlp.al.sample_single_strained <job_file.json>",
+        print("usage: python -m kvorum.sample_single_strained <job_file.json>",
               file=sys.stderr)
         sys.exit(2)
     job_file = Path(sys.argv[1])

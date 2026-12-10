@@ -6,7 +6,7 @@ Runs the full (T, P) grid for exactly ONE structure and writes to its own DB fil
     {npt_subdir}/{iter}/uncertainty_{structure_name}.db
 
 Invoked as:
-    python -m myhelper.mlp.al.sample_single <job_file.json>
+    python -m kvorum.sample_single <job_file.json>
 
 The job file (created by the parent ``sampler``) contains:
     base_dir, iteration, seeds, entry, conditions, convergence,
@@ -33,7 +33,7 @@ from ase.db import connect
 from ase.md.npt import NPT
 from ase.md.velocitydistribution import MaxwellBoltzmannDistribution
 
-from myhelper.mlp.al.sampler import (
+from kvorum.sampler import (
     _NonFiniteStateError,
     _StepTooSlowError,
     _StepTimeMonitor,
@@ -51,7 +51,7 @@ def sample_one_structure(job: Dict) -> int:
     # Lazy GPU imports — only this process loads CUDA
     import torch
     from nequip.ase import NequIPCalculator
-    from myhelper.mlp.active_learning import MLPUncertainityAssessor
+    from kvorum.assessor import MLPUncertainityAssessor
 
     base_dir = Path(job['base_dir'])
     iteration = int(job['iteration'])
@@ -223,7 +223,7 @@ def sample_one_structure(job: Dict) -> int:
 
 def main():
     if len(sys.argv) != 2:
-        print("usage: python -m myhelper.mlp.al.sample_single <job_file.json>",
+        print("usage: python -m kvorum.sample_single <job_file.json>",
               file=sys.stderr)
         sys.exit(2)
     job_file = Path(sys.argv[1])

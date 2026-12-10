@@ -7,8 +7,8 @@ A modular, plug-and-play active learning workflow for training Machine Learning 
 ### 1. Copy the example config to your project
 
 ```bash
-cp /path/to/myhelper/myhelper/mlp/al/examples/al_config.yaml ./
-cp /path/to/myhelper/myhelper/mlp/al/examples/nequip_config.yaml ./
+cp <kvorum>/examples/al_config.yaml ./
+cp <kvorum>/examples/nequip_config.yaml ./
 ```
 
 ### 2. Edit the config for your system
@@ -32,13 +32,13 @@ pseudopotentials:
 
 ```bash
 # Start from iteration 1
-python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+kvorum --config al_config.yaml --iter 1
 
 # Or run with nohup (recommended for long runs)
-nohup python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1 > al.log 2>&1 &
+nohup kvorum --config al_config.yaml --iter 1 > al.log 2>&1 &
 
 # Check status
-python -m myhelper.mlp.al.runner --config al_config.yaml --status
+kvorum --config al_config.yaml --status
 ```
 
 ## Workflow Overview
@@ -451,7 +451,7 @@ base_dir/
 Implement the `DFTRunner` interface:
 
 ```python
-from myhelper.mlp.al.dft_runner import DFTRunnerBase
+from kvorum.dft_runner import DFTRunnerBase
 
 class VASPRunner(DFTRunnerBase):
     def generate_inputs(self, structures, output_dir):
@@ -477,7 +477,7 @@ dft:
 For non-NequIP potentials:
 
 ```python
-from myhelper.mlp.al import run_sampling
+from kvorum import run_sampling
 
 def my_calculator_factory(model_path, seed, device):
     # Return your ASE calculator
@@ -493,7 +493,7 @@ run_sampling(
 ### Custom Uncertainty Assessor
 
 ```python
-from myhelper.mlp.active_learning import MLPUncertainityAssessor
+from kvorum.assessor import MLPUncertainityAssessor
 
 class MyAssessor(MLPUncertainityAssessor):
     def _compute_forces_uncertainty(self, forces_list):
@@ -531,7 +531,7 @@ Training didn't complete. Check `nequip_train/{iter}/seed{N}/train.log`.
 ### Minimal Example
 
 ```python
-from myhelper.mlp.al import (
+from kvorum import (
     run_sampling,
     run_selection,
     run_merge,
@@ -556,7 +556,7 @@ for iteration in range(1, 20):
 
 ```bash
 # Just run this and wait
-python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+kvorum --config al_config.yaml --iter 1
 ```
 
 ## Citation

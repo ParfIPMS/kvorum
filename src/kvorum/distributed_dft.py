@@ -24,15 +24,15 @@ Use in al_config.yaml::
 
     dft:
       code: custom
-      custom_runner: myhelper.mlp.al.distributed_dft.DistributedQERunner
+      custom_runner: kvorum.distributed_dft.DistributedQERunner
       output_pattern: "*/*.pwo"
       min_success_rate: 0.3
       custom_params: {...}            # see DistributedQERunner.__init__
 
 CLI (started by the runner, not by hand)::
 
-    python -m myhelper.mlp.al.distributed_dft worker --plan <dft_dir>/plan.json
-    python -m myhelper.mlp.al.distributed_dft sync   --plan <dft_dir>/plan.json
+    python -m kvorum.distributed_dft worker --plan <dft_dir>/plan.json
+    python -m kvorum.distributed_dft sync   --plan <dft_dir>/plan.json
 """
 import argparse
 import json
@@ -164,14 +164,14 @@ class DistributedQERunner(DFTRunnerBase):
         if remote:
             self._push_batch(output_dir, plan)
         procs = []
-        # children must import THIS myhelper (the package root of this file), not another install
+        # children must import THIS kvorum (the package root of this file), not another install
         env = dict(os.environ)
-        root = str(Path(__file__).resolve().parents[3])
+        root = str(Path(__file__).resolve().parents[1])
         env["PYTHONPATH"] = root + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
         for role in (["worker", "sync"] if remote else ["worker"]):
             log = open(output_dir / f"_{role}.log", "a")
             procs.append(subprocess.Popen(
-                [sys.executable, "-m", "myhelper.mlp.al.distributed_dft", role, "--plan", str(output_dir / "plan.json")],
+                [sys.executable, "-m", "kvorum.distributed_dft", role, "--plan", str(output_dir / "plan.json")],
                 cwd=output_dir, stdout=log, stderr=subprocess.STDOUT, env=env))
         return procs
 

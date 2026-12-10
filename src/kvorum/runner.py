@@ -7,16 +7,16 @@ Run with nohup and leave - monitors and continues automatically.
 
 Usage:
     # Start from iteration 1
-    python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+    kvorum --config al_config.yaml --iter 1
 
     # Resume from specific phase
-    python -m myhelper.mlp.al.runner --config al_config.yaml --iter 5 --phase SAMPLE
+    kvorum --config al_config.yaml --iter 5 --phase SAMPLE
 
     # Run with nohup (recommended)
-    nohup python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1 > al.log 2>&1 &
+    nohup kvorum --config al_config.yaml --iter 1 > al.log 2>&1 &
 
     # Check status
-    python -m myhelper.mlp.al.runner --config al_config.yaml --status
+    kvorum --config al_config.yaml --status
 """
 
 import argparse
@@ -493,16 +493,16 @@ def main():
         epilog="""
 Examples:
   # Start from iteration 1
-  python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1
+  kvorum --config al_config.yaml --iter 1
 
   # Resume from specific phase
-  python -m myhelper.mlp.al.runner --config al_config.yaml --iter 5 --phase SAMPLE
+  kvorum --config al_config.yaml --iter 5 --phase SAMPLE
 
   # Run with nohup (recommended)
-  nohup python -m myhelper.mlp.al.runner --config al_config.yaml --iter 1 > al.log 2>&1 &
+  nohup kvorum --config al_config.yaml --iter 1 > al.log 2>&1 &
 
   # Check status
-  python -m myhelper.mlp.al.runner --config al_config.yaml --status
+  kvorum --config al_config.yaml --status
 """
     )
     parser.add_argument('--config', required=True, help='Config file path (YAML)')

@@ -2,7 +2,7 @@
 
 > Internal maintainer note. These are the data/-naming contracts every module in
 > this package must agree on. They were pinned during the 2026-06 sync that
-> brought the generalized `myhelper.mlp.al` package up to parity with the live
+> brought the generalized `kvorum` package up to parity with the live
 > HEB active-learning implementation. When you add a per-row column, config key,
 > or selection field, update it **here and in every consumer** — the columns
 > silently drop across the npt/strained merge otherwise.
@@ -23,7 +23,7 @@
 
 ## Per-row uncertainty-DB metadata
 
-`MLPUncertainityAssessor.run` (in `myhelper.mlp.active_learning`, already current)
+`MLPUncertainityAssessor.run` (in `kvorum.assessor`, already current)
 writes the uncertainty metrics. The **sampler** then tags each row via
 `db.update(row_id, ...)` with provenance the assessor does not know about:
 

@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kvorum"
+version = "0.1.0.dev0"
+description = "Committee-based active learning for NequIP interatomic potentials"
+readme = "README.md"
+requires-python = ">=3.10"
+authors = [
+    { name = "Oleksandr Parfionov", email = "o.parfionov@ipms.kyiv.ua" },
+    { name = "Oleksandr Vasiliev", email = "o.vasiliev@ipms.kyiv.ua" },
+]
+keywords = ["active learning", "machine-learning interatomic potentials", "NequIP", "query by committee", "DFT"]
+dependencies = [
+    "ase>=3.26",
+    "numpy",
+    "pyyaml",
+    "matplotlib",
+    "scikit-learn",
+    "threadpoolctl",
+]
+
+[project.optional-dependencies]
+nequip = ["nequip>=0.16"]
+soap = ["dscribe"]
+test = ["pytest"]
+
+[project.scripts]
+kvorum = "kvorum.runner:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+kvorum = ["examples/*.yaml"]
